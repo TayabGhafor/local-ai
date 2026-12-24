@@ -11,6 +11,7 @@ After that, just type:  local-ai
 To see every command:   local-ai guide
 """
 import ctypes
+import difflib
 import glob
 import http.client
 import json
@@ -32,7 +33,10 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
+WHATS_NEW = ["local-ai update gets the newest version", "Clearer messages that suggest what to do next",
+             "Easier to read health, status and guide"]
+REPO = "TayabGhafor/local-ai"      # where updates come from
 MARKER = "local-ai launcher"       # marks files this script created
 GB = 1e9
 CONTEXT = 32768        # normal conversation size
@@ -136,6 +140,9 @@ COMMANDS = {
                   '  local-ai recommend                             the best model for every job\n'
                   '  local-ai recommend "find security bugs"        the best model for one job'),
     "menu": ("Help", "menu", "Choose what to do from a numbered list", "Good if you don't want to remember commands."),
+    "update": ("Help", "update", "Update local-ai to the newest version",
+               "Downloads the newest version from GitHub, checks it, and installs it. Your models and settings are kept.\n"
+               "This is the only local-ai command that goes online. It never checks for updates by itself."),
     "guide": ("Help", "guide", "Show the full guide", "For help with one command: local-ai help COMMAND"),
     "install": ("Help", "install", "Install or update the local-ai command", "Runs by itself the first time."),
     "uninstall": ("Help", "uninstall", "Remove the local-ai command",
@@ -154,17 +161,107 @@ PHRASES = {
     "setup open-code": "setup", "open-code setup": "setup", "enable background": "enable-background",
     "disable background": "disable-background", "background enable": "enable-background",
     "background disable": "disable-background", "clear memory": "clear-memory", "llm setup": "llm-setup",
-    "setup llm": "llm-setup", "open-code test": "open-code-test", "open-code status": "open-code-status",
+    "setup llm": "llm-setup", "open-code test": "open-code-test", "open-code status": "open-code-status", "upgrade": "update", "stats": "status",
     "test open-code": "open-code-test", "check": "list", "models": "list", "use": "start",
     "--help": "guide", "-h": "guide", "--version": "version", "-v": "version", "--check": "list",
 }
 
 
 class Problem(Exception):
-    """Something the user should know about, in plain words."""
+    """Something the user should know about, in plain words, with tips on what to do."""
+
+    def __init__(self, message, *tips):
+        super().__init__(message)
+        self.tips = tips        # commands or short sentences
 
 
 OPTS = {}       # the --options that were typed
+
+
+# ---------- how things look ----------
+
+COLOURS = {"green": "32", "yellow": "33", "red": "31", "grey": "90", "blue": "36", "bold": "1"}
+MARKS = {"ok": ("\u2713", "OK", "green"), "warn": ("!", "!", "yellow"), "fail": ("\u2717", "X", "red"),
+         "off": ("\u25cb", "-", "grey")}
+COUNTS = {"ok": 0, "warn": 0, "fail": 0, "off": 0}
+FIXES = []
+
+
+def colours_work():
+    """True in a real Terminal window that can show colours."""
+    try:
+        if not sys.stdout.isatty() or os.environ.get("NO_COLOR") or os.environ.get("TERM") == "dumb":
+            return False
+        if os.name == "nt":     # switch colours on in Windows' own Terminal
+            console, mode = ctypes.windll.kernel32, ctypes.c_ulong()
+            handle = console.GetStdHandle(-11)
+            return bool(console.GetConsoleMode(handle, ctypes.byref(mode))
+                        and console.SetConsoleMode(handle, mode.value | 4))
+        return True
+    except (AttributeError, OSError, ValueError):
+        return False
+
+
+def paint(text, colour):
+    return "\033[%sm%s\033[0m" % (COLOURS[colour], text) if colours_work() else text
+
+
+def mark(state):
+    fancy, simple, colour = MARKS[state]
+    try:
+        fancy.encode(getattr(sys.stdout, "encoding", None) or "ascii")
+    except (UnicodeError, LookupError):
+        fancy = simple          # older Terminals can't show every character
+    return paint(fancy, colour)
+
+
+def heading(text):
+    print("\n" + paint(text, "bold"))
+
+
+def done(text):
+    print("\n%s %s" % (mark("ok"), paint(text, "bold")))
+
+
+def note(text):
+    print("  %s %s" % (mark("warn"), text))
+
+
+def cancelled():
+    print("\nCancelled. Nothing was changed.")
+
+
+def line(state, name, text, fix=None):
+    """One row of a check."""
+    COUNTS[state] += 1
+    print("  %s %-13s %s" % (mark(state), name, text))
+    if fix:
+        FIXES.append((name, fix))
+
+
+def steps(title, rows):
+    """Suggestions: (command, meaning) pairs or plain sentences."""
+    if not rows:
+        return
+    heading(title)
+    width = max([len(row[0]) for row in rows if isinstance(row, tuple)] or [0])
+    for row in rows:
+        if isinstance(row, tuple):
+            print("  %s%s   %s" % (paint(row[0], "blue"), " " * (width - len(row[0])), row[1]))
+        else:
+            print("  " + row)
+
+
+TIP_START = ("local-ai start", "Start a model")
+TIP_STOP = ("local-ai stop", "Stop the running model")
+TIP_LIST = ("local-ai list", "See your models and their numbers")
+TIP_SETUP = ("local-ai setup open-code", "Connect your models to OpenCode")
+TIP_INSTALL = ("local-ai llm-setup", "Install a model file you downloaded")
+TIP_HEALTH = ("local-ai health", "Find out what's wrong")
+TIP_GUIDE = ("local-ai guide", "See every command")
+TIP_STATUS = ("local-ai status", "See what's running")
+TIP_TEST = ("local-ai test", "Check that the model answers")
+TIP_CLOSE = "Close other apps to free some memory, then try again."
 
 
 # ---------- helpers ----------
@@ -286,7 +383,7 @@ def look_at_computer(quiet=False):
     result = {"limit": limit, "card_limit": card_limit, "apple": apple}
     if quiet:
         return result
-    print("Your computer")
+    heading("Your computer")
     print("  System:     %s %s (%s)" % (SYSTEM, version, platform.machine()))
     print("  Processor:  " + processor())
     print("  Memory:     " + ("%.0f GB" % (ram / 1024 ** 3) if ram else "couldn't be read"))
@@ -333,8 +430,8 @@ def lms_json(lms, *args):
     try:
         return json.loads(out[max(out.find("["), 0):])      # skip any message before the list
     except ValueError:
-        raise Problem("LM Studio didn't answer. Open the LM Studio app, then run this again.\n"
-                      "  Details: " + everything[-300:])
+        raise Problem("LM Studio didn't answer.\n  Details: " + everything[-300:],
+                      "Open the LM Studio app, then try again.", TIP_HEALTH)
 
 
 def make_model(app, model_id, name=None, size=0, tools=True, vision=False, longest=CONTEXT, port=0):
@@ -403,7 +500,8 @@ def app_name(m):
 
 def find_models(pc, ports, quiet=False):
     say = (lambda *a: None) if quiet else print
-    say("\nLooking for models...")
+    if not quiet:
+        heading("Looking for models")
     models, lms = [], find_lms()
     if lms:
         try:
@@ -446,15 +544,15 @@ def good_at(m):
 
 
 def show_models(models, active=(), best=None):
-    print("\nYour models")
+    heading("Your models")
     for i, m in enumerate(models, 1):
         notes = ["%.1f GB" % (m["size"] / GB) if m["size"] else "size unknown", app_name(m), good_at(m)]
         if (m["app"], m["id"]) in active:
-            notes.append("RUNNING")
+            notes.append(paint("RUNNING", "green"))
         if m is best:
-            notes.append("RECOMMENDED")
+            notes.append(paint("RECOMMENDED", "green"))
         if not m["fits"]:
-            notes.append("TOO BIG for this computer")
+            notes.append(paint("TOO BIG for this computer", "red"))
         if not m["tools"]:
             notes.append("may not work well in OpenCode")
         if m["max"] < MIN_CONTEXT:
@@ -516,20 +614,27 @@ def choose(models, want, pc):
     if want.isdigit():
         if 1 <= int(want) <= len(models):
             return models[int(want) - 1], None
-        raise Problem("there's no model number %s. You have %d." % (want, len(models)))
+        raise Problem("there's no model number %s. You have %d model%s." % (
+            want, len(models), "" if len(models) == 1 else "s"), TIP_LIST)
     same = [m for m in models if m["id"].lower() == want.lower()]
     job = want.lower() if want.lower() in JOBS else None
     part = [m for m in models if want.lower() in m["id"].lower()] if want and not job else []
     if len(same or part) == 1:
         return (same or part)[0], None
     if len(same or part) > 1:
-        raise Problem("'%s' matches more than one model: %s" % (want, ", ".join(m["id"] for m in same or part)))
+        raise Problem("'%s' matches more than one model: %s" % (want, ", ".join(m["id"] for m in same or part)),
+                      "Type more of the name, or use its number.", TIP_LIST)
     job = job or job_from_words(want)
     if not job:
-        raise Problem("I couldn't match '%s' to a model or a job. Jobs: %s" % (want, ", ".join(JOBS)))
+        near = difflib.get_close_matches(want.lower(), [m["id"].lower() for m in models] + list(JOBS), 1, 0.5)
+        raise Problem("I couldn't match '%s' to a model or a job." % want,
+                      *([("local-ai start " + near[0], "Did you mean this?")] if near else []),
+                      TIP_LIST, "Jobs you can use: " + ", ".join(JOBS))
     m = best_for(models, job, pc)
     if not m:
-        raise Problem("none of your models can do this job here: " + JOBS[job][0])
+        raise Problem("none of your models can do this job on this computer: " + JOBS[job][0],
+                      "Download a model that can, then install it with: local-ai llm-setup",
+                      ("local-ai recommend", "See what your models are good at"))
     return m, job
 
 
@@ -571,7 +676,7 @@ def best_settings(m, lms, pc):
 def show_settings(m, best, pc):
     where = "graphics" if on_card(m, pc) else "processor and graphics" if pc["card_limit"] else "processor"
     print("     Runs on:       " + where + ("" if m["app"] in ("lmstudio", "llamacpp") else " (%s decides)" % app_name(m)))
-    print("     Conversation:  %d tokens, up to %d per answer" % (best["context"], best["output"]))
+    print("     Conversation:  %s tokens, up to %s per answer" % (format(best["context"], ","), format(best["output"], ",")))
     print("     Answer style:  " + (", ".join("%s %s" % i for i in best["style"].items()) + " (from its maker)"
                                     if best["style"] else "the app's own defaults"))
     if pc["limit"] and not on_card(m, pc) and m["work"] > 3 * GB:
@@ -627,7 +732,8 @@ def read_settings(path):
         settings = json.loads(clean)
     except ValueError as e:
         raise Problem("your OpenCode settings have a typing mistake, so I left them alone.\n"
-                      "  File: %s\n  Mistake: %s" % (path, e))
+                      "  File: %s\n  Mistake: %s" % (path, e),
+                      "Correct that line, or restore a backup from the same folder.")
     if not isinstance(settings, dict):
         raise Problem("your OpenCode settings aren't in the expected format, so I left them alone.\n  File: " + path)
     return settings, bool(comments)
@@ -655,7 +761,7 @@ def add_models(settings, models, lms, pc, include_big, retune=False):
                            ("headerTimeout", False), ("chunkTimeout", 1800000)):
             options.setdefault(key, value)
         if not LOCAL_ADDRESS.match(str(options["baseURL"])):
-            print("  Warning: your %s address isn't on this computer: %s" % (app, options["baseURL"]))
+            note("Your %s address isn't on this computer: %s" % (app, options["baseURL"]))
         entries = section(provider, "models")
         for m in mine:
             new = m["id"] not in entries
@@ -747,9 +853,10 @@ def change_opencode(edit, quiet=False, small=False):
     A backup is made first, except for small changes to values this script manages itself."""
     found, version = opencode_version()
     if version and int(version.split(".")[0]) < 2:
-        raise Problem("your OpenCode is version %s, but this script needs version 2. Update OpenCode first." % version)
+        raise Problem("your OpenCode is version %s, but local-ai needs version 2." % version,
+                      "Update OpenCode from https://opencode.ai, then try again.")
     if not quiet:
-        print("\nOpenCode")
+        heading("OpenCode")
         print("  App:      " + ("version " + version if version else "found, version unknown" if found else
                                 "not found. Get it from https://opencode.ai (your settings will be ready for it)"))
     path = settings_path()
@@ -770,7 +877,7 @@ def change_opencode(edit, quiet=False, small=False):
     if backup:
         print("  Backup:   " + backup)
     if comments:
-        print("  Note:     your // comments were removed, but they're still in the backup")
+        note("Your // comments were removed, but they're still in the backup")
     return settings
 
 
@@ -813,7 +920,7 @@ def sync_opencode(m, lms, pc):
                 entry["limit"] = {"context": context, "output": min(8192, context // 4)}
         change_opencode(edit, quiet=True, small=True)
     except Problem as problem:
-        print("  Note: the model is running, but OpenCode wasn't updated: %s" % problem)
+        note("The model is running, but OpenCode wasn't updated: %s" % problem)
 
 
 # ---------- 5. running and installing models ----------
@@ -923,8 +1030,8 @@ def running(lms):
 
 def check_private(port, app):
     if open_to_network(port):
-        raise Problem("other devices on your network can reach %s. Turn off network access in its settings, "
-                      "then run this again." % app)
+        raise Problem("other devices on your network can reach %s." % app,
+                      "Turn off network access in its settings, then try again.")
 
 
 def start_lmstudio_server(lms):
@@ -936,11 +1043,12 @@ def start_lmstudio_server(lms):
             run([lms, "daemon", "up"], 60)
             details = run(command, 120)[2]
             if not wait_for(lmstudio_on, 30):
-                raise Problem("LM Studio didn't start. Open the LM Studio app, then try again.\n  Details: " + details[-300:])
+                raise Problem("LM Studio didn't start.\n  Details: " + details[-300:],
+                              "Open the LM Studio app, then try again.")
         if open_to_network(LMS_PORT):
             run([lms, "server", "stop"], 60)        # never leave it open to others
-            raise Problem("LM Studio let other devices on your network in, so I stopped it. Turn off network access in "
-                          "its settings, then try again.")
+            raise Problem("LM Studio let other devices on your network in, so I stopped it.",
+                          "Turn off network access in its settings, then try again.")
     check_private(LMS_PORT, "LM Studio")
 
 
@@ -948,11 +1056,11 @@ def start_ollama_server():
     if get_json(server_url(OLLAMA_PORT) + "/api/tags") is None:
         program = shutil.which("ollama")
         if not program:
-            raise Problem("Ollama isn't installed. Get it from https://ollama.com/download")
+            raise Problem("Ollama isn't installed.", "Get it from https://ollama.com/download")
         print("  Starting Ollama...", flush=True)
         spawn([program, "serve"], "ollama.log")
         if not wait_for(lambda: get_json(server_url(OLLAMA_PORT) + "/api/tags") is not None, 40):
-            raise Problem("Ollama didn't start. Open the Ollama app, then try again.")
+            raise Problem("Ollama didn't start.", "Open the Ollama app, then try again.")
     check_private(OLLAMA_PORT, "Ollama")
 
 
@@ -979,12 +1087,13 @@ def load(m, lms, pc, context):
             done, details = start_llama_server(m, pc, size)
         if done:
             if size < context:
-                print("  Note: there was only room for %d tokens, so keep chats short. To try for more later,\n"
-                      "  close other apps, then run: local-ai tune, and then: local-ai start" % size)
+                note("There was only room for %s tokens, so keep chats short. To try for more later,\n"
+                     "    close other apps, run local-ai tune, then local-ai start" % format(size, ","))
             return size
         if m["app"] == "ollama":
             break
-    raise Problem("the model didn't load. Close other apps and try again." + ("\n  Details: " + details[-300:] if details else ""))
+    raise Problem("the model didn't load." + ("\n  Details: " + details[-300:] if details else ""), TIP_CLOSE,
+                  ("local-ai recommend", "See which model suits this computer"))
 
 
 def start_llama_server(m, pc, context):
@@ -993,9 +1102,9 @@ def start_llama_server(m, pc, context):
         raise Problem("llama.cpp's llama-server program wasn't found. See https://github.com/ggml-org/llama.cpp")
     path = (read_state().get("files") or {}).get(m["id"], {}).get("path", "")
     if not os.path.isfile(path):
-        raise Problem("the model file is missing: %s\n  Run: local-ai llm-setup" % path)
+        raise Problem("the model file is missing: %s" % path, "Put the file back, or install it again.", TIP_INSTALL)
     if get_json(server_url(LLAMA_PORT) + "/v1/models", timeout=2) is not None:
-        raise Problem("another program is already using port %d." % LLAMA_PORT)
+        raise Problem("another program is already using port %d." % LLAMA_PORT, "Close that program, then try again.")
     pid = spawn([program, "-m", path, "--alias", m["id"], "--host", "127.0.0.1", "--port", str(LLAMA_PORT),
                  "-c", str(context), "-ngl", "999" if on_card(m, pc) else "0", "--parallel", "1", "--jinja"], "llama.log")
 
@@ -1083,15 +1192,19 @@ def start_model(m, models, lms, pc, alongside=False):
         name = re.sub(r":latest$", "", m["id"]) + "-%dk" % (CONTEXT // 1024)
         m = next((x for x in models if x["app"] == "ollama" and x["id"] in (name, name + ":latest")), m)
     if not m["fits"] and "--include-big" not in OPTS:
-        raise Problem("%s is too big for this computer and could freeze it. To try anyway, add --include-big" % m["id"])
+        raise Problem("%s is too big for this computer and could freeze it." % m["id"],
+                      ("local-ai recommend", "See which model suits this computer"),
+                      "To try anyway, add --include-big")
     now = running(lms)
     others = [x for x in now if (x["app"], x["id"]) != (m["app"], m["id"])]
     mine = [x for x in now if x not in others]
     want = wanted_context(m, lms, pc)
     if any(x["busy"] for x in ([] if alongside else others) + (mine if len(mine) > 1 else [])):
-        raise Problem("a model is still answering. Wait for it to finish, or run: local-ai stop")
+        raise Problem("a model is still answering.", "Wait for it to finish, then try again.",
+                      ("local-ai stop", "Stop it now and lose that answer"))
     if alongside and others and not fits_together(m, others, models, pc):
-        raise Problem("there isn't enough memory to run these models together. Leave out --alongside to switch instead.")
+        raise Problem("there isn't enough memory to run these models together.",
+                      "Leave out --alongside to switch models instead.")
     if m["app"] == "lmstudio":
         start_lmstudio_server(lms)
         now = running(lms)
@@ -1099,14 +1212,14 @@ def start_model(m, models, lms, pc, alongside=False):
     elif m["app"] == "ollama":
         start_ollama_server()
     if alongside and m["app"] == "llamacpp" and any(x["app"] == "llamacpp" for x in others):
-        raise Problem("this script runs one llama.cpp model at a time. Leave out --alongside to switch instead.")
+        raise Problem("local-ai runs one llama.cpp model at a time.", "Leave out --alongside to switch models instead.")
     if not alongside:
         for x in others:
             print("  Stopping %s..." % x["id"], flush=True)
             unload(x, lms)
     if len(mine) == 1 and mine[0]["busy"] and (mine[0]["context"] or want) < min(MIN_CONTEXT, want):
-        raise Problem("%s is still answering, and needs a restart to get more room. Wait for it to finish, then try again."
-                      % m["id"])
+        raise Problem("%s is still answering, and needs a restart to get more room." % m["id"],
+                      "Wait for it to finish, then try again.")
     if len(mine) == 1 and (mine[0]["busy"] or (mine[0]["context"] or want) >= want):
         print("  %s is already running" % m["id"])
         change_state(last=[m["app"], m["id"]])
@@ -1118,8 +1231,8 @@ def start_model(m, models, lms, pc, alongside=False):
     try:
         free = free_memory()
         if free and "--include-big" not in OPTS and not pc["card_limit"] and m["size"] + GB > free:
-            raise Problem("it needs about %.0f GB of memory, but only %.0f GB is free. Close other apps and try again."
-                          % ((m["size"] + GB) / GB, free / GB))
+            raise Problem("it needs about %.0f GB of memory, but only %.0f GB is free." % ((m["size"] + GB) / GB, free / GB),
+                          TIP_CLOSE)
         context = load(m, lms, pc, want)
         if m["app"] == "ollama" and context < MIN_CONTEXT <= m["max"]:
             bigger = roomier_ollama_model(m, want)
@@ -1130,7 +1243,7 @@ def start_model(m, models, lms, pc, alongside=False):
         old = next((x for x in models for o in others if (x["app"], x["id"]) == (o["app"], o["id"])), None)
         if old and not alongside:
             load(old, lms, pc, next(o["context"] for o in others if o["id"] == old["id"]) or CONTEXT)
-            raise Problem("%s\n  Your previous model, %s, is running again." % (problem, old["id"]))
+            raise Problem("%s\n  Your previous model, %s, is running again." % (problem, old["id"]), *problem.tips)
         raise
     change_state(last=[m["app"], m["id"]])
     return dict(m, context=context)
@@ -1169,7 +1282,7 @@ def read_gguf(path):
                         value(inner)
                 return None
             if f.read(4) != b"GGUF":
-                raise Problem("this isn't a GGUF model file. Download a file that ends in .gguf")
+                raise Problem("this isn't a GGUF model file.", "Download a file that ends in .gguf")
             if take("I") < 2:
                 raise Problem("this GGUF file is too old. Look for a newer download of the model.")
             take("Q")
@@ -1178,7 +1291,7 @@ def read_gguf(path):
                 found = value(take("I"))
                 facts[key] = found.decode("utf-8", "replace") if isinstance(found, bytes) else found
     except (struct.error, ValueError, MemoryError):
-        raise Problem("the file is damaged or didn't finish downloading. Download it again.")
+        raise Problem("the file is damaged or didn't finish downloading.", "Download the file again, then run this again.")
     return facts
 
 
@@ -1210,16 +1323,20 @@ def file_parts(path):
 
 def inspect_file(path):
     if os.path.isdir(path):
-        raise Problem("that's a folder. Paste the path of the .gguf file inside it.")
+        raise Problem("that's a folder.", "Paste the path of the .gguf file inside it.")
     if not os.path.isfile(path):
-        raise Problem("there's no file at: " + path)
+        raise Problem("there's no file at: " + path, "Check the path. You can also drag the file into the Terminal window.",
+                      ("local-ai llm-setup", "Look for model files for you"))
     if re.search(r"\.(part|partial|crdownload|download|incomplete)$", path, re.I):
-        raise Problem("this file is still downloading. Wait for it to finish.")
+        raise Problem("this file is still downloading.", "Wait for the download to finish, then try again.")
     parts = file_parts(path)
     facts = read_gguf(parts[0])
     kind = facts.get("general.architecture") or ""
     if facts.get("general.type") in ("mmproj", "adapter", "imatrix") or kind == "clip" or "mmproj" in os.path.basename(path).lower():
-        raise Problem("this is only an add-on for another model. Choose the main model file instead.")
+        raise Problem("this is only an add-on for another model.", "Choose the main model file instead.")
+    if re.search(r"^(flux|sd[13x]|sdxl|qwen_?image|z_?image|lumina|wan|hunyuan_?video|ltxv|pixart|auraflow)", kind):
+        raise Problem("this model makes pictures or video, so it can't chat or be used in OpenCode.",
+                      "Choose a chat model instead. Picture models need a different app, such as ComfyUI.")
     if re.search(r"bert|embed", kind):
         raise Problem("this model is for searching text, not for chatting, so it can't be used here.")
     stem = re.sub(r"(-\d{5}-of-\d{5})?\.gguf$", "", os.path.basename(parts[0]), flags=re.I)
@@ -1265,7 +1382,8 @@ def need_disk(folder, size):
         folder = os.path.dirname(folder)
     free = shutil.disk_usage(folder).free
     if free < size + SPARE_DISK:
-        raise Problem("not enough disk space. Free up about %.0f GB, then try again." % ((size + SPARE_DISK - free) / GB + 0.5))
+        raise Problem("there isn't enough disk space.",
+                      "Free up about %.0f GB, then try again." % ((size + SPARE_DISK - free) / GB + 0.5))
 
 
 def install_file(m, app, lms, pc):
@@ -1289,7 +1407,7 @@ def install_file(m, app, lms, pc):
             return found
         wait_for(check, 30)
         if not found:
-            raise Problem("LM Studio added the file but can't use it. Update LM Studio, then try again.")
+            raise Problem("LM Studio added the file but can't use it.", "Update LM Studio, then try again.")
         return next(x for x in lmstudio_models(lms) if x["id"] == found[0])
     if app == "ollama":
         start_ollama_server()
@@ -1418,7 +1536,8 @@ def install():
     launcher, old = launcher_path(), read_text(launcher_path())
     ours = MARKER in old or "Start, stop, check or switch the local AI models" in old
     if os.path.lexists(launcher) and not ours:
-        raise Problem("you already have another program called local-ai, so I didn't replace it: " + launcher)
+        raise Problem("you already have another program called local-ai, so I didn't replace it: " + launcher,
+                      "Rename or remove that program, then run this again.")
     source = os.path.realpath(__file__)
     os.makedirs(INSTALL_DIR, exist_ok=True)
     if source != os.path.realpath(script_path()):
@@ -1434,33 +1553,35 @@ def install():
         python = shlex.quote(python)
         text = '#!/bin/sh\n# %s\n[ -x %s ] && exec %s -I %s "$@"\nexec python3 -I %s "$@"\n' % (
             MARKER, python, python, shlex.quote(script_path()), shlex.quote(script_path()))
-    write_file(launcher, text)
+    if old != text.replace("\r\n", "\n"):       # Windows may be running this very file
+        write_file(launcher, text)
     if SYSTEM != "Windows":
         os.chmod(launcher, 0o755)
-    print("Installed the local-ai command (version %s)" % VERSION)
+    done("The local-ai command is installed (version %s)" % VERSION)
     new_terminal = False
     if not in_path():
         windows_path(True) if SYSTEM == "Windows" else unix_path(True)
         new_terminal = True
     first = shutil.which("local-ai")
     if first and in_path() and os.path.normcase(os.path.realpath(first)) != os.path.normcase(os.path.realpath(launcher)):
-        print("  Warning: another program called local-ai comes first: " + first)
+        note("Another program called local-ai comes first: " + first)
     if new_terminal:
-        print("  Open a NEW Terminal window before typing local-ai for the first time")
+        note("Open a NEW Terminal window before you type local-ai for the first time.")
 
 
 def uninstall():
     if not is_installed():
-        raise Problem("the local-ai command isn't installed.")
+        raise Problem("the local-ai command isn't installed.", "To install it, run setup-local-ai.py")
     if interactive() and not yes("Remove the local-ai command? Your models and settings are kept."):
-        print("Nothing changed.")
+        cancelled()
         return
     background(False)
     windows_path(False) if SYSTEM == "Windows" else unix_path(False)
     os.remove(script_path())
     if SYSTEM != "Windows":
         os.remove(launcher_path())
-    print("Removed the local-ai command. Your models, apps and OpenCode settings are still there.")
+    done("Removed the local-ai command")
+    print("  Your models, apps and OpenCode settings are still there.")
     if SYSTEM == "Windows":      # a .cmd file can't delete itself while it's running
         print("You can also delete this small file: " + launcher_path())
 
@@ -1519,22 +1640,23 @@ def do_enable_background(pc, models, lms, words):
     m = next((m for m in models if [m["app"], m["id"]] == last), None) or next(
         (m for m in models if (m["app"], m["id"]) in active), None) or pick_model(models, lms, pc)
     if not m:
-        print("Nothing changed.")
+        cancelled()
         return
     change_state(last=[m["app"], m["id"]])
     background(True)
-    print("\nBackground start is on. %s will start each time you log in." % m["id"])
+    done("Background start is on")
+    print("  %s will start each time you log in." % m["id"])
     if m["size"]:
         print("  It uses about %.0f GB of memory while it runs." % math.ceil(m["size"] / GB))
     if m["app"] == "lmstudio" and re.search(r'"enableLocalService"\s*:\s*false', read_text(
             os.path.join(os.path.dirname(os.path.dirname(lms)), "settings.json"))):
-        print('  One more step: in LM Studio\'s settings, turn on the "Local LLM Service" option,\n'
+        note('One more step: in LM Studio\'s settings, turn on the "Local LLM Service" option,\n'
               "  so it can run without its window.")
     if SYSTEM == "Linux" and not (os.environ.get("XDG_CURRENT_DESKTOP") or os.environ.get("DISPLAY")
                                   or os.environ.get("WAYLAND_DISPLAY")):
-        print("  Note: this works when you log in to a desktop. This computer doesn't seem to have one.")
-    print("  To start a different model at login, just start it once: local-ai start")
-    print("  To turn this off: local-ai disable background")
+        note("This works when you log in to a desktop. This computer doesn't seem to have one.")
+    steps("Good to know", [("local-ai start", "Whichever model you start last is the one that starts at login"),
+                           ("local-ai disable background", "Turn this off")])
     if (m["app"], m["id"]) not in active and interactive() and yes("Start it now too?"):
         sync_opencode(start_model(m, models, lms, pc), lms, pc)
 
@@ -1542,7 +1664,8 @@ def do_enable_background(pc, models, lms, words):
 def do_disable_background(pc, models, lms, words):
     was_on = background_on()
     background(False)
-    print("\nBackground start is off." if was_on else "\nBackground start was already off.")
+    done("Background start is off" if was_on else "Background start was already off")
+    print("  A model that is running now keeps running.")
 
 
 def autostart(pc, ports):
@@ -1578,7 +1701,8 @@ def pick_model(models, lms, pc, question="Which model?"):
     best = best_for(models, "code", pc)
     if not interactive():
         if not best:
-            raise Problem("none of your models is a good fit for this computer.")
+            raise Problem("none of your models is a good fit for this computer.",
+                          "Download a smaller model, then install it with: local-ai llm-setup", TIP_LIST)
         return best
     show_models(models, running_pairs(lms), best)
     answer = input("\n%s Type a number, a name or a job%s: " % (
@@ -1592,12 +1716,13 @@ def running_pairs(lms):
     return {(x["app"], x["id"]) for x in running(lms)}
 
 
-def tell_ready(m):
-    print("\nReady: %s is running." % m["id"])
+def tell_ready(m, more=()):
+    done("Ready: %s is running" % m["id"])
     if in_opencode(m):
-        print('In OpenCode, choose the model named "%s". Restart OpenCode if you don\'t see it.' % opencode_name(m))
+        steps("Next steps", ['In OpenCode, choose the model named "%s".' % opencode_name(m),
+                             "Restart OpenCode if you don't see it."] + list(more or [("local-ai stop", "Stop it when you finish")]))
     else:
-        print("To use it in OpenCode, run: local-ai setup open-code")
+        steps("Next steps", [TIP_TEST, TIP_SETUP])
 
 
 def do_start(pc, models, lms, words):
@@ -1608,9 +1733,9 @@ def do_start(pc, models, lms, words):
     else:
         m = pick_model(models, lms, pc)
         if not m:
-            print("Nothing changed.")
+            cancelled()
             return
-    print("\nStarting")
+    heading("Starting")
     m = start_model(m, models, lms, pc, "--alongside" in OPTS)
     sync_opencode(m, lms, pc)
     tell_ready(m)
@@ -1624,7 +1749,7 @@ def stop_items(items, lms):
         print("  Stopped " + x["id"])
     left = [x for x in running(lms) if (x["app"], x["handle"]) in [(i["app"], i["handle"]) for i in items]]
     if left:
-        raise Problem("still running: %s. Try again in a moment." % ", ".join(x["id"] for x in left))
+        raise Problem("still running: %s" % ", ".join(x["id"] for x in left), "Wait a moment, then try again.", TIP_STATUS)
     # With the server on, OpenCode could load a model again by itself.
     if lms and lmstudio_on() and not any(x["app"] == "lmstudio" for x in running(lms)):
         run([lms, "server", "stop"], 60)
@@ -1633,35 +1758,39 @@ def stop_items(items, lms):
 def do_stop(pc, models, lms, words):
     active = running(lms)
     if not active:
-        print("\nNo models are running.")
+        print("\nNo models are running, so there's nothing to stop.")
+        steps("Next steps", [TIP_START])
         return
     want = words.lower()
     if not want and len(active) > 1:
         if not interactive():
-            raise Problem("several models are running. Say which one, or: local-ai stop all\n  Running: "
-                          + ", ".join(x["id"] for x in active))
-        print("\nRunning models")
+            raise Problem("several models are running, so say which one to stop.",
+                          *[("local-ai stop " + x["id"], "Stop this one") for x in active],
+                          ("local-ai stop all", "Stop all of them"))
+        heading("Running models")
         for i, x in enumerate(active, 1):
             print("  %d. %s (%s)" % (i, x["id"], MANAGED[x["app"]]))
         want = input('Which one should stop? Type a number, or "all" (Enter to cancel): ').strip().lower()
         if not want:
-            print("Nothing changed.")
+            cancelled()
             return
     if want in ("", "all"):
         chosen = active
     elif want.isdigit():
         if not 1 <= int(want) <= len(active):
-            raise Problem("there's no running model number %s." % want)
+            raise Problem("there's no running model number %s." % want, TIP_STATUS)
         chosen = [active[int(want) - 1]]
     else:
         chosen = [x for x in active if x["id"].lower() == want] or [x for x in active if want in x["id"].lower()]
         if len(chosen) != 1:
             raise Problem("'%s' matches %s. Running: %s" % (
-                want, "more than one running model" if chosen else "no running model", ", ".join(x["id"] for x in active)))
+                want, "more than one running model" if chosen else "no running model", ", ".join(x["id"] for x in active)), TIP_STATUS)
     print()
     stop_items(chosen, lms)
     still = running(lms)
-    print("\nStill running: " + ", ".join(x["id"] for x in still) if still else "\nAll models are stopped.")
+    done("Stopped. Still running: " + ", ".join(x["id"] for x in still) if still else "All models are stopped")
+    steps("Next steps", [TIP_STATUS, ("local-ai stop all", "Stop the rest")] if still else [
+        ("local-ai start", "Start a model again")])
 
 
 def do_clear_memory(pc, models, lms, words):
@@ -1670,11 +1799,12 @@ def do_clear_memory(pc, models, lms, words):
     print()
     stop_items(active, lms)
     freed = sum(sizes.get((x["app"], x["id"]), 0) for x in active)
-    print("\nMemory cleared: %s" % ("%d model%s unloaded, about %.1f GB given back." % (
-        len(active), "" if len(active) == 1 else "s", freed / GB) if active else "no models were loaded."))
+    done("Memory cleared: %s" % ("%d model%s unloaded, about %.1f GB given back" % (
+        len(active), "" if len(active) == 1 else "s", freed / GB) if active else "no models were loaded"))
     others = sorted({"port %d" % m["port"] for m in models if m["app"] not in MANAGED})
     if others:
         print("Models in other apps (%s) must be closed in those apps." % ", ".join(others))
+    steps("Next steps", [("local-ai start", "Start a model again")])
 
 
 def do_llm_setup(pc, models, lms, words):
@@ -1682,16 +1812,16 @@ def do_llm_setup(pc, models, lms, words):
     if "--runner" in OPTS and OPTS["--runner"] not in MANAGED:
         raise Problem("--runner must be one of: " + ", ".join(MANAGED))
     if not apps:
-        raise Problem("you need an app that runs models first. Install one of these, open it once, then try again:\n"
-                      "  LM Studio  https://lmstudio.ai            (easiest)\n"
-                      "  Ollama     https://ollama.com/download\n"
-                      "  llama.cpp  https://github.com/ggml-org/llama.cpp")
-    print("\nStep 1 of 4: Find the model file")
+        raise Problem("you need an app that runs models first.",
+                      "Install one of these, open it once, then try again:",
+                      ("LM Studio", "https://lmstudio.ai (easiest)"), ("Ollama", "https://ollama.com/download"),
+                      ("llama.cpp", "https://github.com/ggml-org/llama.cpp"))
+    heading("Step 1 of 4: Find the model file")
     if words:
         m = inspect_file(clean_path(words))
     else:
         if not interactive():
-            raise Problem('say which file to install: local-ai llm-setup "/path/to/model.gguf"')
+            raise Problem("say which file to install.", ('local-ai llm-setup "/path/to/model.gguf"', "Use your file's path"))
         known = {os.path.basename(f.get("path", "")).lower() for f in (read_state().get("files") or {}).values()}
         if lms:
             known |= {os.path.basename((x.get("path") or "").replace("\\", "/")).lower() for x in lms_json(lms, "ls")}
@@ -1707,49 +1837,50 @@ def do_llm_setup(pc, models, lms, words):
         answer = input("\n%saste the full path of the file%s: " % (
             "Type a number, or p" if files else "P", " (Enter for the recommended one, q to cancel)" if best else " (q to cancel)")).strip()
         if answer.lower() == "q" or (not answer and not best):
-            print("Nothing changed.")
+            cancelled()
             return
         if answer.isdigit():
             if not 1 <= int(answer) <= len(files):
-                raise Problem("that isn't one of the numbers in the list.")
+                raise Problem("that isn't one of the numbers in the list.", "Run the command again and choose a number shown.")
             m = files[int(answer) - 1]
         else:
             m = inspect_file(clean_path(answer)) if answer else best
     m["fits"] = not pc["limit"] or m["size"] <= pc["limit"]
     print("  %s (%.1f GB, %s)" % (m["id"], m["size"] / GB, good_at(m)))
+    if re.search(r"qwen-?image|flux|stable-?diffusion|sdxl|z-?image", m["id"].lower()):
+        note("This name belongs to a model that makes pictures. Here it can only answer in text.")
     if not m["fits"] and "--include-big" not in OPTS:
-        raise Problem("this model is too big for this computer, which can run up to about %.0f GB. Download a smaller\n"
-                      "  version of it (such as Q4), or add --include-big to try anyway." % (pc["limit"] / GB))
+        raise Problem("this model is too big. This computer can run up to about %.0f GB." % (pc["limit"] / GB),
+                      "Download a smaller version of it, such as Q4.", "To try anyway, add --include-big")
 
-    print("\nStep 2 of 4: Choose the app that will run it")
+    heading("Step 2 of 4: Choose the app that will run it")
     app = OPTS.get("--runner") or apps[0]
     if app not in apps:
-        raise Problem("%s isn't installed on this computer." % MANAGED[app])
+        raise Problem("%s isn't installed on this computer." % MANAGED[app],
+                      "Installed: " + ", ".join(MANAGED[a] for a in apps))
     if len(apps) > 1 and "--runner" not in OPTS and interactive():
         for i, a in enumerate(apps, 1):
             print("  %d. %s%s" % (i, MANAGED[a], " (recommended)" if i == 1 else ""))
         answer = input("Type a number (Enter for the recommended one): ").strip()
         if answer and (not answer.isdigit() or not 1 <= int(answer) <= len(apps)):
-            raise Problem("that isn't one of the numbers in the list.")
+            raise Problem("that isn't one of the numbers in the list.", "Run the command again and choose a number shown.")
         app = apps[int(answer) - 1] if answer else app
     print("  Using " + MANAGED[app])
 
-    print("\nStep 3 of 4: Install it")
+    heading("Step 3 of 4: Install it")
     m = dict(install_file(m, app, lms, pc), fits=m["fits"])
     print("  Installed as %s. Your original file is still in place." % m["id"])
     print("  Best settings for this computer:")
     show_settings(m, best_settings(m, lms, pc), pc)
 
-    print("\nStep 4 of 4: Start it")
+    heading("Step 4 of 4: Start it")
     models = [x for x in models if (x["app"], x["id"]) != (m["app"], m["id"])] + [m]
     m = start_model(m, models, lms, pc, "--alongside" in OPTS)
     sync_opencode(m, lms, pc)
-    print("\nReady: %s is running." % m["id"])
+    done("Ready: %s is running" % m["id"])
     if interactive() and yes("Test it now?"):
         do_test(pc, models + [m], lms, "")
-    print("\nNext:\n  local-ai test               check that it answers\n"
-          "  local-ai health             check everything\n"
-          "  local-ai setup open-code    use it in OpenCode")
+    steps("Next steps", [TIP_TEST] + ([] if in_opencode(m) else [TIP_SETUP]) + [("local-ai health", "Check everything")])
 
 
 def do_setup(pc, models, lms, words):
@@ -1768,21 +1899,23 @@ def do_setup(pc, models, lms, words):
     if skipped and not big:
         print("  Too big, so turned off in OpenCode: %s" % ", ".join(skipped))
     if not chosen:
-        print("\nNone of these is a good fit for OpenCode. Try a smaller model that supports tools.")
+        note("None of these is a good fit for OpenCode. Try a smaller model that supports tools.")
         return
     if "--no-start" in OPTS:
-        print("\nDone. To start a model, run: local-ai start")
+        done("OpenCode is set up")
+        steps("Next steps", [TIP_START])
         return
-    print("\nStarting a model")
+    heading("Starting a model")
     chosen = start_model(chosen, models, lms, pc, alongside=(chosen["app"], chosen["id"]) in active)
     sync_opencode(chosen, lms, pc)
-    tell_ready(chosen)
-    print("\nNext:\n  local-ai open-code status   check the connection (quick)\n"
-          "  local-ai open-code test     get a real answer through OpenCode (slower)")
+    tell_ready(chosen, [("local-ai open-code status", "Check the connection (quick)"),
+                        ("local-ai open-code test", "Get a real answer through OpenCode (slow)")])
 
 
 def do_list(pc, models, lms, words):
     show_models(models, running_pairs(lms))
+    steps("Next steps", [("local-ai start 1", "Start a model by its number"),
+                         ("local-ai recommend", "See the best model for each job")])
 
 
 def do_recommend(pc, models, lms, words):
@@ -1791,41 +1924,45 @@ def do_recommend(pc, models, lms, words):
         print("\nFor %s, use: %s" % (JOBS[job][0] if job else "this choice", m["id"]))
         print("     Why:           " + why(m, job or "code", pc))
         show_settings(m, best_settings(m, lms, pc), pc)
-        print('\nTo start it, run: local-ai start "%s"' % words.replace('"', "'"))
+        steps("Next steps", [('local-ai start "%s"' % words.replace('"', "'"), "Start it")])
         return
-    print("\nBest model for each job")
+    heading("Best model for each job")
     for job, (meaning, _) in JOBS.items():
         m = best_for(models, job, pc)
         print("  %-9s %s\n            -> %s" % (job, meaning, "%s (%s)" % (m["id"], why(m, job, pc)) if m
                                                else "none of your models can do this"))
-    print("\nBest settings for each model")
+    heading("Best settings for each model")
     for m in models:
         print("  " + m["id"])
         if m["fits"]:
             show_settings(m, best_settings(m, lms, pc), pc)
         else:
             print("     Too big for this computer")
-    print("\nNothing was changed. To save these settings in OpenCode, run: local-ai tune")
+    steps("Next steps", [("local-ai start code", "Start the best model for a job"),
+                         ("local-ai tune", "Save these settings in OpenCode")])
 
 
 def do_tune(pc, models, lms, words):
     change_opencode(lambda settings: add_models(settings, models, lms, pc, "--include-big" in OPTS, retune=True))
-    print("\nDone. To apply them, run: local-ai start")
+    done("Your models now use the recommended settings")
+    steps("Next steps", [("local-ai start", "Restart the model to apply them")])
 
 
 def current_model(models, lms):
     active, last = running_pairs(lms), read_state().get("last")
     mine = [m for m in models if (m["app"], m["id"]) in active] or [m for m in models if m["app"] not in MANAGED]
     if not mine:
-        raise Problem("no model is running. Start one with: local-ai start")
+        raise Problem("no model is running.", TIP_START)
     if any(x["busy"] for x in running(lms)):
-        raise Problem("the model is busy answering something, probably in OpenCode. Try again when it has finished.")
+        raise Problem("the model is busy answering something, probably in OpenCode.", "Try again when it has finished.",
+                      TIP_STATUS)
     return next((m for m in mine if [m["app"], m["id"]] == last), mine[0])
 
 
 def do_test(pc, models, lms, words):
     m = current_model(models, lms)
-    print("\nTesting %s. This can take a few minutes..." % m["id"], flush=True)
+    heading("Testing " + m["id"])
+    print("  This can take a few minutes...", flush=True)
 
     def chat(text, **more):
         begin = time.time()
@@ -1834,7 +1971,8 @@ def do_test(pc, models, lms, words):
         try:
             return reply["choices"][0]["message"], reply.get("usage") or {}, time.time() - begin
         except (KeyError, IndexError, TypeError):
-            raise Problem("the model didn't answer properly. Try: local-ai stop, then: local-ai start")
+            raise Problem("the model didn't answer properly. Restarting it often helps:",
+                          TIP_STOP, ("local-ai start", "Start it again"))
     message, usage, seconds = chat("Say hello in five words.")
     answer = (message.get("content") or "").strip()
     line("ok" if answer else "warn", "Answer", answer[:200] or "it was still thinking when time ran out")
@@ -1846,26 +1984,50 @@ def do_test(pc, models, lms, words):
     message = chat("Use the tool to list the files in the folder src.", tools=[tool])[0]
     works = any((c.get("function") or {}).get("name") == "list_files" for c in message.get("tool_calls") or [])
     line("ok" if works else "warn", "Tools", "working" if works else "it didn't use the tool, so OpenCode may struggle with it")
+    if answer and works:
+        done("The model works")
+        steps("Next steps", [("local-ai open-code test", "Try it through OpenCode (slow)") if in_opencode(m) else TIP_SETUP])
+    else:
+        steps("What to do", [("local-ai test", "Try again; models don't answer the same way every time"),
+                             ("local-ai recommend", "See if another model suits you better")])
 
 
 # --- health checks ---
 
-COUNTS = {"ok": 0, "warn": 0, "fail": 0, "off": 0}
+def fix_rows():
+    """What to do about the problems found, without repeats."""
+    rows = []
+    for name, fix in FIXES:
+        row = (fix, name) if fix.startswith("local-ai") else "%s: %s" % (name, fix)
+        same = next((x for x in rows if isinstance(x, tuple) and isinstance(row, tuple) and x[0] == fix), None)
+        if same:
+            rows[rows.index(same)] = (fix, same[1] + ", " + name.lower())
+        elif row not in rows:
+            rows.append(row)
+    return [(row[0], "Fixes: " + row[1]) if isinstance(row, tuple) else row for row in rows]
 
 
-def line(state, name, text, fix=None):
-    COUNTS[state] += 1
-    print("  [%s] %-13s %s" % ({"ok": " OK ", "warn": "WARN", "fail": "FAIL", "off": " -- "}[state], name, text))
-    if fix:
-        print("                       Fix: " + fix)
+def suggestions(models, active, pc=None):
+    """The most useful thing to do next, based on how things are now."""
+    if not models:
+        return [TIP_INSTALL]
+    if not active:
+        return [TIP_START]
+    here = [m for m in models if (m["app"], m["id"]) in [(x["app"], x["id"]) for x in active]]
+    if here and not in_opencode(here[0]):
+        return [TIP_TEST, TIP_SETUP]
+    rows = [("local-ai stop", "Stop the model when you finish")]
+    if not background_on():
+        rows.append(("local-ai enable background", "Start it automatically when you log in"))
+    return rows
 
 
 def check_apps(models, lms):
-    print("\nMODEL APPS")
+    heading("Model apps")
     apps = installed_apps(lms)
     for app, port in (("lmstudio", LMS_PORT), ("ollama", OLLAMA_PORT), ("llamacpp", LLAMA_PORT)):
         if app == "lmstudio" and not lms and find_lms():
-            line("fail", MANAGED[app], "installed, but not answering", "open the LM Studio app, then try again")
+            line("fail", MANAGED[app], "installed, but not answering", "open the app, then check again")
             continue
         if app not in apps:
             line("off", MANAGED[app], "not installed")
@@ -1882,24 +2044,24 @@ def check_apps(models, lms):
 
 
 def check_models(models, lms, active):
-    print("\nMODELS")
+    heading("Models")
     if not models:
-        line("fail", "Installed", "none found", "download a .gguf model file, then run: local-ai llm-setup")
+        line("fail", "Installed", "none found", "local-ai llm-setup")
     else:
         big = sum(not m["fits"] for m in models)
         line("ok", "Installed", "%d%s" % (len(models), " (%d too big for this computer)" % big if big else ""))
     for x in active:
-        size = " with room for %d tokens" % x["context"] if x["context"] else ""
+        size = " with room for %s tokens" % format(x["context"], ",") if x["context"] else ""
         if x["context"] and x["context"] < MIN_CONTEXT:
             line("warn", "Running", "%s%s, too small for OpenCode" % (x["id"], size), 'local-ai start "%s"' % x["id"])
         else:
             line("ok", "Running", "%s%s%s" % (x["id"], size, ", busy answering" if x["busy"] else ""))
     if not active:
-        line("off", "Running", "no model is running. To start one: local-ai start")
+        line("off", "Running", "no model is running")
 
 
 def check_opencode(models, active):
-    print("\nOPENCODE")
+    heading("OpenCode")
     program = find_opencode()
     version = opencode_version()[1]
     if not program and not os.path.isdir(CONFIG_DIR):
@@ -1934,7 +2096,7 @@ def check_opencode(models, active):
         elif m:
             line("ok", "Connection", x["id"] + " is ready to use")
     if not active:
-        line("off", "Connection", "waiting for a model. To start one: local-ai start")
+        line("off", "Connection", "ready, but no model is running")
     rules = settings.get("permissions", settings.get("permission"))
     rules = rules if isinstance(rules, list) else []
     last = next((r.get("effect") for r in reversed(rules) if isinstance(r, dict) and r.get("action") in ("shell", "*")), None)
@@ -1949,20 +2111,22 @@ def check_opencode(models, active):
         line("warn", "Chat titles", "may be made by an online model", "local-ai setup open-code")
 
 
-def finish_checks():
-    print()
-    if COUNTS["fail"] or COUNTS["warn"]:
-        print("Result: %d problem%s, %d warning%s. Follow the Fix lines above." % (
-            COUNTS["fail"], "" if COUNTS["fail"] == 1 else "s", COUNTS["warn"], "" if COUNTS["warn"] == 1 else "s"))
-    else:
-        print("Result: everything looks good.")
-    if COUNTS["fail"]:
+def finish_checks(rows=()):
+    problems, warnings = COUNTS["fail"], COUNTS["warn"]
+    if not problems and not warnings:
+        done("Everything looks good (%d checks passed)" % COUNTS["ok"])
+        steps("Next steps", rows)
+        return
+    parts = ["%d %s%s" % (n, word, "" if n == 1 else "s") for n, word in ((problems, "problem"), (warnings, "warning")) if n]
+    print("\n%s %s" % (mark("fail" if problems else "warn"), paint("Found " + " and ".join(parts), "bold")))
+    steps("How to fix it", fix_rows())
+    if problems:
         sys.exit(1)
 
 
 def do_health(pc, models, lms, words):
-    print("LOCAL AI HEALTH")
-    print("\nCOMPUTER")
+    print(paint("LOCAL AI HEALTH", "bold"))
+    heading("Computer")
     line("ok", "System", "%s (%s)" % (SYSTEM, platform.machine()))
     ram, free = total_memory(), free_memory()
     line("ok", "Memory", "%.0f GB%s" % (ram / 1024 ** 3, ", %.0f GB available" % (free / 1024 ** 3) if free else ""))
@@ -1974,20 +2138,48 @@ def do_health(pc, models, lms, words):
     check_apps(models, lms)
     check_models(models, lms, active)
     check_opencode(models, active)
-    print("\nLOCAL-AI")
+    heading("The local-ai command")
     line("ok" if is_installed() else "warn", "Command", "installed, version " + VERSION if is_installed() else "not installed",
          None if is_installed() else "local-ai install")
     on = background_on()
     line("ok" if on else "off", "At login", "your last model starts by itself" if on
-         else "off. To turn it on: local-ai enable background")
-    finish_checks()
+         else "off, so you start the model yourself")
+    finish_checks(suggestions(models, active))
 
 
 def do_status(pc, models, lms, words):
-    active = running(lms)
-    check_apps(models, lms)
-    check_models(models, lms, active)
-    print("\nFor a full check, run: local-ai health")
+    active, known = running(lms), {(m["app"], m["id"]): m for m in models}
+    print(paint("LOCAL AI STATUS", "bold"))
+    for x in active:
+        m, small = known.get((x["app"], x["id"])), bool(x["context"] and x["context"] < MIN_CONTEXT)
+        heading(x["id"])
+        if small:
+            line("warn", "State", "running, but with too little room for OpenCode", 'local-ai start "%s"' % x["id"])
+        else:
+            line("ok", "State", "busy answering" if x["busy"] else "running and ready")
+        line("ok", "App", MANAGED[x["app"]])
+        if x["context"]:
+            line("warn" if small else "ok", "Conversation", "up to %s tokens" % format(x["context"], ","))
+        if m and m["size"]:
+            line("ok", "Memory", "about %.1f GB" % (m["size"] / GB))
+        connected = bool(m) and in_opencode(m)
+        line("ok" if connected else "off", "OpenCode", 'choose "%s"' % opencode_name(m) if connected else "not connected")
+    if not active:
+        heading("Models")
+        line("off", "Running", "no model is running")
+        line("ok" if models else "off", "Installed", str(len(models)) if models else "none yet")
+    heading("In general")
+    for app, port in (("lmstudio", LMS_PORT), ("ollama", OLLAMA_PORT), ("llamacpp", LLAMA_PORT)):
+        if open_to_network(port):
+            line("fail", "Privacy", "other devices on your network can reach " + MANAGED[app],
+                 "turn off network access in %s's settings" % MANAGED[app])
+    for port in sorted({m["port"] for m in models if m["app"] not in MANAGED}):
+        line("ok", "Other app", "models are available on port %d" % port)
+    line("ok" if background_on() else "off", "At login", "your last model starts by itself" if background_on() else "off")
+    if FIXES:
+        steps("How to fix it", fix_rows())
+    else:
+        steps("Next steps", suggestions(models, active) + [("local-ai health", "Check everything")])
 
 
 def do_open_code_status(pc, models, lms, words):
@@ -2000,9 +2192,9 @@ def do_open_code_test(pc, models, lms, words):
     check_opencode(models, running(lms))
     program = find_opencode()
     if COUNTS["fail"] or not program or not in_opencode(m):
-        raise Problem("OpenCode isn't ready yet. Run: local-ai setup open-code")
-    print("\nAsking %s for one word through OpenCode..." % m["id"])
-    print("This can take 10 minutes or more without a graphics card. Press Ctrl+C to cancel.", flush=True)
+        raise Problem("OpenCode isn't ready yet.", *(fix_rows() or [TIP_SETUP]))
+    heading("Asking %s for one word through OpenCode" % m["id"])
+    print("  This can take 10 minutes or more without a graphics card. Press Ctrl+C to cancel.", flush=True)
     begin, word = time.time(), "PINEAPPLE"
     with tempfile.TemporaryDirectory() as folder:
         extra = {"creationflags": 0x08000000} if SYSTEM == "Windows" else {}
@@ -2013,10 +2205,10 @@ def do_open_code_test(pc, models, lms, words):
                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                encoding="utf-8", errors="replace", **extra)
         except subprocess.TimeoutExpired:
-            raise Problem("no answer after 40 minutes. Try a smaller model.")
+            raise Problem("there was no answer after 40 minutes.", "Try a smaller model.", TIP_TEST)
     answer = opencode_answer(r.stdout)
     if not answer:
-        raise Problem("OpenCode didn't get an answer.\n  Details: " + (r.stderr or r.stdout)[-400:].strip())
+        raise Problem("OpenCode didn't get an answer.\n  Details: " + (r.stderr or r.stdout)[-400:].strip(), TIP_TEST, TIP_HEALTH)
     took = "%d seconds" % (time.time() - begin)
     line("ok" if word in answer.upper() else "warn", "Real answer",
          "%s (%s)" % (answer[:100], took) if word in answer.upper() else "it answered, but not as asked: " + answer[:100])
@@ -2042,61 +2234,124 @@ def show_commands():
     group = ""
     for title, usage, meaning, _ in COMMANDS.values():
         if title != group:
-            print("\n" + title.upper())
+            heading(title)
             group = title
-        print("  local-ai %-22s %s" % (usage, meaning))
+        print("  %s %s" % (paint("local-ai %-20s" % usage, "blue"), meaning))
 
 
 def do_guide():
-    print("""LOCAL AI GUIDE
-
-local-ai sets up AI models on your own computer and connects them to OpenCode.
-
-FIRST TIME
-  1. local-ai llm-setup          install a model file you downloaded
-  2. local-ai setup open-code    connect it to OpenCode
-  3. local-ai health             check that everything works
-
-AFTER THAT
-  Just type local-ai. It starts the model you used last and shows a menu.""")
+    print(paint("LOCAL AI GUIDE", "bold") + "  (version %s)" % VERSION)
+    print("\nlocal-ai sets up AI models on your own computer and connects them to OpenCode.")
+    steps("First time", [("1. local-ai llm-setup", "Install a model file you downloaded"),
+                         ("2. local-ai setup open-code", "Connect it to OpenCode"),
+                         ("3. local-ai health", "Check that everything works")])
+    print("\n  After that, just type local-ai. It starts your last model and shows a menu.")
     show_commands()
-    print("\nJOBS (for 'start' and 'recommend')")
-    for name, (meaning, _) in JOBS.items():
-        print("  %-10s %s" % (name, meaning))
-    print("\nOPTIONS")
-    for name, meaning in OPTIONS.items():
-        print("  %-14s %s" % (name, meaning))
-    print("""
-HOW IT CHOOSES
-  - It skips models that are too big for your memory or graphics card.
-  - It prefers models that can use tools, because OpenCode needs that.
-  - It weighs size (smarter) against speed on your computer.
-  - It matches words in your request to a job. That's a good guess, not a guarantee.
-  - It doesn't switch models by itself while you chat. Run 'local-ai start' to switch.
-
-STAY SAFE
-  - In OpenCode, check that the model name says "(local)" before sharing private work.
-  - Read every approval prompt. Reject anything you don't understand.
-  - Only security-test apps you own or have permission to test.
-
-More about one command:  local-ai help start""")
+    steps("I want to...", [
+        ("local-ai start code", "Use my best model for writing code"),
+        ('local-ai start "explain this screenshot"', "Describe the job and let it choose"),
+        ("local-ai start 2 --alongside", "Run a second model at the same time"),
+        ('local-ai llm-setup "/path/to/model.gguf"', "Install one exact file"),
+        ("local-ai stop all", "Stop everything")])
+    steps("Jobs for start and recommend", [(name, meaning) for name, (meaning, _) in JOBS.items()])
+    steps("Options", list(OPTIONS.items()))
+    steps("If something goes wrong", [
+        ("local-ai health", "Shows what's wrong and how to fix it"),
+        ("local-ai start", "Reloads a model that has too little room"),
+        ("local-ai clear-memory", "Helps when the computer is slow"),
+        ("local-ai update", "Gets the newest fixes")])
+    steps("How it chooses a model", [
+        "- It skips models that are too big for your memory or graphics card.",
+        "- It prefers models that can use tools, because OpenCode needs that.",
+        "- It weighs size (smarter) against speed on your computer.",
+        "- It matches words in your request to a job. That's a good guess, not a guarantee.",
+        "- It doesn't switch models by itself while you chat."])
+    steps("Stay safe", [
+        '- In OpenCode, check that the model name says "(local)" before sharing private work.',
+        "- Read every approval prompt. Reject anything you don't understand.",
+        "- Only security-test apps you own or have permission to test."])
+    steps("More help", [("local-ai help start", "Explains one command, with examples")])
 
 
 def do_help(command):
     title, usage, meaning, more = COMMANDS[command]
-    print("local-ai %s\n  %s\n\n%s" % (usage, meaning, more))
+    print("%s\n%s" % (paint("local-ai " + usage, "bold"), meaning))
+    print("\n" + more)
+    steps("Related commands", [("local-ai " + u.split(" [")[0], text) for name, (group, u, text, _) in COMMANDS.items()
+                               if group == title and name != command][:4])
+
+
+# --- updating ---
+
+def download_newest():
+    """The newest version of this script from GitHub, as text."""
+    try:
+        with urllib.request.urlopen("https://raw.githubusercontent.com/%s/main/setup-local-ai.py" % REPO, timeout=30) as reply:
+            return reply.read().decode("utf-8")
+    except urllib.error.HTTPError as error:
+        if error.code != 404:
+            raise Problem("GitHub couldn't send the update (error %d)." % error.code, "Try again later.")
+    except (OSError, ValueError, http.client.HTTPException):
+        raise Problem("I couldn't reach GitHub.", "Check your internet connection, then try again.")
+    if shutil.which("gh"):          # a private project needs you to be signed in
+        ok, text, _ = run([shutil.which("gh"), "api", "-H", "Accept: application/vnd.github.raw",
+                           "repos/%s/contents/setup-local-ai.py" % REPO], 60)
+        if ok:
+            return text
+    raise Problem("the update isn't available to you. The project may be private.",
+                  "If you have access, sign in with GitHub's own tool: gh auth login")
+
+
+def version_number(text):
+    found = re.search(r'^VERSION = "(\d+)\.(\d+)\.(\d+)"', text, re.M)
+    return tuple(int(x) for x in found.groups()) if found else None
+
+
+def update():
+    if not is_installed():
+        raise Problem("the local-ai command isn't installed yet.", "To install it, run setup-local-ai.py")
+    print("Checking for a newer version...", flush=True)
+    text = download_newest()
+    newest, mine = version_number(text), version_number('VERSION = "%s"' % VERSION)
+    if not newest or MARKER not in text:
+        raise Problem("the download doesn't look right, so nothing was changed.", "Try again later.")
+    if newest <= mine:
+        done("You already have the newest version (%s)" % VERSION)
+        return
+    number = ".".join(str(x) for x in newest)
+    print("  Updating from %s to %s..." % (VERSION, number), flush=True)
+    trial = script_path() + ".new"
+    write_file(trial, text)
+    try:        # make sure it runs on this computer before replacing the old one
+        if not run([python_path(), "-I", trial, "--version"], 60)[1].startswith("local-ai " + number):
+            raise Problem("the new version doesn't run on this computer, so I kept version %s." % VERSION,
+                          "You may need a newer Python: https://www.python.org/downloads/")
+        os.replace(trial, script_path())
+    finally:
+        if os.path.exists(trial):
+            os.remove(trial)
+    details = run([python_path(), "-I", script_path(), "install"], 60)
+    if not details[0]:
+        raise Problem("version %s is in place, but setting up its command failed.\n  Details: %s" % (number, details[2][-300:]),
+                      ("local-ai install", "Try that part again"))
+    done("Updated to version " + number)
+    news = run([python_path(), "-I", script_path(), "--version"], 60)[1].strip().splitlines()[1:]
+    print("\n".join(news))
+    steps("Next steps", [TIP_HEALTH[:1] + ("Check that everything still works",)])
 
 
 def ask_menu():
     names = [n for n in COMMANDS if n not in ("menu", "install", "uninstall")]
-    print("\nWhat would you like to do?")
+    heading("What would you like to do?")
     for i, name in enumerate(names, 1):
+        if i == 1 or COMMANDS[name][0] != COMMANDS[names[i - 2]][0]:
+            print("  " + paint(COMMANDS[name][0], "grey"))
         print("  %2d. %s" % (i, COMMANDS[name][2]))
-    answer = input("Type a number (Enter to finish): ").strip()
+    answer = input("\nType a number (Enter to finish): ").strip()
     if not answer:
         return None
     if not answer.isdigit() or not 1 <= int(answer) <= len(names):
-        raise Problem("that isn't one of the numbers in the list.")
+        raise Problem("that isn't one of the numbers in the list.", "Run the command again and choose a number shown.")
     print()
     return names[int(answer) - 1]
 
@@ -2107,27 +2362,26 @@ def welcome(pc, ports):
     if models:
         show_models(models, running_pairs(lms))
     if not interactive():
-        print("\nNext, run: " + ("local-ai setup open-code" if models else "local-ai llm-setup"))
-        print("To see every command: local-ai guide")
+        steps("Next steps", [TIP_SETUP if models else TIP_INSTALL, TIP_GUIDE])
         return
     if not models:
         if not installed_apps(lms):
-            print("\nYou need an app that runs models. Install LM Studio from https://lmstudio.ai (the easiest),\n"
-                  "open it once, then type: local-ai llm-setup")
+            steps("Next steps", ["1. Install an app that runs models. LM Studio is the easiest: https://lmstudio.ai",
+                                 "2. Open it once.", "3. Type: local-ai llm-setup"])
             return
         if yes("\nNo models yet. Set up a model file you downloaded?"):
             do_llm_setup(pc, models, lms, "")
             models, lms = find_models(pc, ports, quiet=True)
     if models and find_opencode() and yes("\nConnect your models to OpenCode and start one?"):
         do_setup(pc, models, lms, "")
-    print("\nFrom now on, just type: local-ai\nTo see every command: local-ai guide")
+    steps("From now on", [("local-ai", "Start your model and show the menu"), TIP_GUIDE])
 
 
 def power_up(pc, ports):
     """Plain 'local-ai': start the last model, then offer the menu."""
     models, lms = find_models(pc, ports, quiet=True)
     if not models and find_lms() and not lms:
-        raise Problem("LM Studio isn't answering. Open the LM Studio app, then type local-ai again.")
+        raise Problem("LM Studio isn't answering.", "Open the LM Studio app, then type local-ai again.", TIP_HEALTH)
     if not models:
         return welcome(pc, ports)
     active = running(lms)
@@ -2137,12 +2391,12 @@ def power_up(pc, ports):
             print("%s has too little room for OpenCode" % x["id"])
             sync_opencode(start_model(m, models, lms, pc, alongside=True), lms, pc)
     if active:
-        print("Running: " + ", ".join(x["id"] for x in active))
+        print("%s Running: %s" % (mark("ok"), ", ".join(x["id"] for x in active)))
     else:
         last = read_state().get("last")
         m = next((m for m in models if [m["app"], m["id"]] == last), None) or pick_model(models, lms, pc)
         if m:
-            print("Starting")
+            heading("Starting")
             m = start_model(m, models, lms, pc)
             sync_opencode(m, lms, pc)
             tell_ready(m)
@@ -2151,7 +2405,7 @@ def power_up(pc, ports):
         if command:
             return execute(command, "", pc, ports)
     else:
-        print("To see every command: local-ai guide")
+        steps("Next steps", [TIP_STATUS, TIP_GUIDE])
 
 
 ACTIONS = {"start": do_start, "stop": do_stop, "clear-memory": do_clear_memory, "llm-setup": do_llm_setup,
@@ -2170,40 +2424,56 @@ def find_command(words):
         if len(words) >= n and (phrase in PHRASES or phrase in COMMANDS or phrase in ("version", "autostart", "help")):
             return PHRASES.get(phrase, phrase), words[n:]
         if n == 1 and phrase in ("open-code", "enable", "disable", "background"):
-            raise Problem("that command needs another word. Did you mean: %s?" % " or ".join(
-                "local-ai " + p for p in ("open-code status", "open-code test", "enable background",
-                                          "disable background") if phrase in p))
-    raise Problem("there's no command called '%s'. To see them all, run: local-ai guide" % " ".join(words))
+            raise Problem("that command needs another word.", *[
+                ("local-ai " + p, COMMANDS[PHRASES[p]][2]) for p in (
+                    "open-code status", "open-code test", "enable background", "disable background") if phrase in p])
+    typed = re.sub(r"open ?code", "open-code", " ".join(words).lower())
+    choices = [n for n in list(COMMANDS) + list(PHRASES) if not n.startswith("-")]
+    near = []
+    for guess in difflib.get_close_matches(typed, choices, 4, 0.6) or difflib.get_close_matches(words[0].lower(), choices, 4, 0.6):
+        name = PHRASES.get(guess, guess)
+        if name not in near:
+            near.append(name)
+    raise Problem("there's no command called '%s'." % " ".join(words), *(["Did you mean:"] if near else []),
+                  *[("local-ai " + COMMANDS[n][1].split(" [")[0], COMMANDS[n][2]) for n in near[:2]], TIP_GUIDE)
 
 
 def execute(command, rest, pc=None, ports=None):
     if command == "version":
-        return print("local-ai " + VERSION)
+        print("local-ai " + VERSION)
+        return steps("What's new", ["- " + x for x in WHATS_NEW])
     if command == "guide" or (command == "help" and not rest):
         return do_guide()
     if command == "help":
         name = find_command(rest.split())[0]
         return do_help(name if name in COMMANDS else "guide")
     if rest and command not in TAKES_WORDS:
-        raise Problem("'%s' doesn't take extra words. For help, run: local-ai help %s" % (command, command))
+        raise Problem("this command doesn't take extra words: " + rest,
+                      ("local-ai help " + command, "See how to use it"))
     if command == "install":
         return install()
     if command == "uninstall":
         return uninstall()
+    if command == "update":
+        return update()
     if command == "menu":
         if not interactive():
             return do_guide()
         command = ask_menu()
         if not command:
-            return print("Nothing changed.")
+            return cancelled()
         return execute(command, rest, pc, ports)
     pc = pc or look_at_computer(quiet=command not in ("list", "recommend"))
     if command == "autostart":
         return autostart(pc, ports)
     models, lms = find_models(pc, ports, quiet=command not in ("list", "setup"))
     if not models and command not in WITHOUT_MODELS:
-        raise Problem("no models found. Download a .gguf model file, then run: local-ai llm-setup")
+        raise Problem("no models found.", "Download a .gguf model file, for example from https://huggingface.co/models",
+                      TIP_INSTALL)
     ACTIONS[command](pc, models, lms, rest)
+
+
+OPTION_NAMES = [name.split()[0] for name in OPTIONS]
 
 
 def main():
@@ -2221,7 +2491,8 @@ def main():
         elif a in OPTIONS:
             OPTS[a] = True
         elif a.startswith("-") and a not in PHRASES:
-            raise Problem("I don't know the option %s. To see them all, run: local-ai guide" % a)
+            near = difflib.get_close_matches(a, OPTION_NAMES, 1)
+            raise Problem("there's no option called %s." % a, *(["Did you mean %s?" % near[0]] if near else []), TIP_GUIDE)
         else:
             words.append(a)
     if words:
@@ -2243,8 +2514,14 @@ if __name__ == "__main__":
     try:
         main()
     except Problem as problem:
-        sys.exit("\nProblem: " + str(problem))
+        text = str(problem)
+        print("\n%s %s" % (mark("fail"), paint(text[:1].upper() + text[1:], "bold")))
+        steps("What to do", problem.tips)
+        sys.exit(1)
     except (KeyboardInterrupt, EOFError):
-        sys.exit("\nCancelled.")
+        print("\nStopped at your request.")
+        sys.exit(130)
     except OSError as error:
-        sys.exit("\nProblem: a file couldn't be read or saved: %s" % error)
+        print("\n%s A file couldn't be read or saved: %s" % (mark("fail"), error))
+        steps("What to do", ["Check that the disk isn't full and that you can change files in your home folder."])
+        sys.exit(1)

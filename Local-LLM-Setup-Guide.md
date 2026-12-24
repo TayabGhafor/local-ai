@@ -154,7 +154,7 @@ OpenCode is slower because it sends about 13,000 tokens (word pieces) of instruc
 
 ## Fixing problems
 
-Start with `local-ai health`. It shows what's wrong and how to fix it.
+Start with `local-ai health`. It shows what's wrong and how to fix it. `local-ai update` gets the newest fixes.
 
 | Problem | Fix |
 |---|---|

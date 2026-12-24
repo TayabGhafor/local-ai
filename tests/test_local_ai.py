@@ -198,6 +198,7 @@ class World:
         self.m.interactive = lambda: answers is not None
         self.m.input = lambda question="": waiting.pop(0) if waiting else ""
         self.m.OPTS.clear()
+        self.m.FIXES.clear()
         self.m.COUNTS.update(ok=0, warn=0, fail=0, off=0)
         old, sys.argv = sys.argv, ["local-ai"] + list(args)
         try:
@@ -205,6 +206,7 @@ class World:
                 self.m.main()
         except self.m.Problem as e:
             problem = str(e)
+            self.tips = " | ".join(x if isinstance(x, str) else " ".join(x) for x in e.tips)
         except SystemExit as e:
             problem = "exit %s" % e.code
         finally:
@@ -308,7 +310,7 @@ class StartAndStop(unittest.TestCase):
 
     def test_picker(self):
         w = World(self)
-        self.assertIn("Nothing changed", w("start", answers=["q"])[0])
+        self.assertIn("Nothing was changed", w("start", answers=["q"])[0])
         w("start", answers=["4"])
         self.assertEqual(w.running, ["tiny-1b"])
         w("start", answers=[""])        # Enter picks the recommended one
@@ -429,7 +431,7 @@ class StartAndStop(unittest.TestCase):
         w.m.script_path = lambda: SCRIPT
         self.assertIn("Ready", w()[0])
         self.assertIn("Running: tiny-1b", w()[0])
-        self.assertIn("MODEL APPS", w(answers=["9"])[0])
+        self.assertIn("Model apps", w(answers=["9"])[0])
 
     def test_opencode_untouched_until_set_up(self):
         w = World(self)
@@ -463,7 +465,7 @@ class Install(unittest.TestCase):
         self.assertIsNone(problem)
         self.assertNotIn("mmproj", out)
         self.assertEqual(w.running, ["found-me"])
-        self.assertIn("Nothing changed", w("llm-setup", answers=["q"])[0])
+        self.assertIn("Nothing was changed", w("llm-setup", answers=["q"])[0])
 
     def test_bad_files(self):
         w = World(self, models=[TINY])
@@ -479,9 +481,81 @@ class Install(unittest.TestCase):
         self.assertEqual(w.loads, [])
 
     def test_needs_an_app(self):
-        self.assertIn("lmstudio.ai", World(self, models=None)("llm-setup", "x.gguf")[1])
+        w = World(self, models=None)
+        self.assertIn("need an app", w("llm-setup", "x.gguf")[1])
+        self.assertIn("lmstudio.ai", w.tips)
         w = World(self, models=None, apps=["llama-server"])
         self.assertIn("isn't installed", w("llm-setup", gguf(os.path.join(w.home, "a.gguf")), "--runner", "ollama")[1])
+
+
+class Messages(unittest.TestCase):
+    def test_every_problem_says_what_to_do(self):
+        w = World(self, models=[TINY, GEMMA], loaded=["tiny-1b", "gemma-4-e4b"])
+        for args, tip in ((["helth"], "local-ai health"), (["strat"], "local-ai start"), (["open-code", "tst"], "open-code test"),
+                          (["start", "gema"], "gemma-4-e4b"), (["start", "77"], "local-ai list"), (["stop"], "stop tiny-1b"),
+                          (["--alongsid"], "--alongside"), (["health", "x"], "help health"), (["llm-setup", "/no/file"], "drag"),
+                          (["enable"], "enable background")):
+            self.assertIsNotNone(w(*args)[1], args)
+            self.assertIn(tip, w.tips, args)
+
+    def test_next_steps_match_the_situation(self):
+        w = World(self, models=[TINY])
+        self.assertIn("local-ai start", w("status")[0])
+        w("start")
+        self.assertIn("local-ai setup open-code", w("status")[0])
+        w("setup", "open-code")
+        out = w("status")[0]
+        self.assertIn("enable background", out)
+        self.assertNotIn("setup open-code", out)
+        self.assertIn("llm-setup", World(self, models=[])("status")[0])
+
+    def test_health_lists_fixes_once(self):
+        out = World(self, models=[TINY], loaded=["tiny-1b"], config={
+            "permissions": [], "providers": {"lmstudio": {"models": {"other": {}}}}})("health")[0]
+        self.assertIn("How to fix it", out)
+        self.assertEqual(out.count("local-ai setup open-code"), 1)
+
+    def test_plain_text_when_not_in_a_terminal(self):
+        self.assertNotIn("\033", World(self)("guide")[0])
+
+    def test_picture_models(self):
+        w = World(self, models=[TINY])
+        self.assertIn("pictures", w("llm-setup", gguf(os.path.join(w.home, "a.gguf"), "flux"))[1])
+        self.assertIn("only answer in text", w("llm-setup", gguf(os.path.join(w.home, "Qwen-Image-x.gguf"), "qwen3vl"))[0])
+
+
+class Update(unittest.TestCase):
+    def prepare(self, new, runs=True):
+        w = World(self)
+        path = os.path.join(w.home, "local-ai.py")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("old")
+        w.m.script_path, w.m.download_newest = lambda: path, lambda: new
+        w.m.run = lambda cmd, timeout=60: (runs, "local-ai 99.0.0\nnews" if runs else "", "")
+        return w, path
+
+    def content(self, path):
+        with open(path, encoding="utf-8") as f:
+            return f.read()
+
+    def test_newer(self):
+        new = 'MARKER = "local-ai launcher"\nVERSION = "99.0.0"\n'
+        w, path = self.prepare(new)
+        out, problem = w("update")
+        self.assertIsNone(problem)
+        self.assertIn("Updated to version 99.0.0", out)
+        self.assertEqual(self.content(path), new)
+
+    def test_nothing_changes_when_it_should_not(self):
+        with open(SCRIPT, encoding="utf-8") as f:
+            same = f.read()
+        w, path = self.prepare(same)
+        self.assertIn("already have the newest", w("update")[0])
+        self.assertEqual(self.content(path), "old")
+        for text, runs in (("<html>", True), ('local-ai launcher\nVERSION = "99.0.0"\n', False)):
+            w, path = self.prepare(text, runs)
+            self.assertIsNotNone(w("update")[1])
+            self.assertEqual((self.content(path), os.listdir(w.home)), ("old", ["local-ai.py"]))
 
 
 class Checks(unittest.TestCase):
@@ -490,7 +564,7 @@ class Checks(unittest.TestCase):
         w("setup", "open-code")
         out, problem = w("health")
         self.assertIsNone(problem, out)
-        self.assertNotIn("FAIL", out)
+        self.assertIn("Everything looks good", out)
         for args in (["open-code", "status"], ["opencode", "status"], ["status"]):
             self.assertIsNone(w(*args)[1])
 
@@ -522,7 +596,7 @@ class Checks(unittest.TestCase):
         self.assertEqual(m.opencode_answer('{"error":"x"}'), "")
 
     def test_big_graphics_card_gets_longer_chats(self):
-        self.assertRegex(World(self, vram=24)("recommend", "code")[0], "65536|131072")
+        self.assertRegex(World(self, vram=24)("recommend", "code")[0], "65,536|131,072")
 
 
 if __name__ == "__main__":

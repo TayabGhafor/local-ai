@@ -29,7 +29,10 @@ It starts the model you used last and shows a menu. Wait for **"Ready"**, then o
 | `local-ai open-code status` | Checks that OpenCode is connected |
 | `local-ai open-code test` | Gets a real answer through OpenCode |
 | `local-ai enable background` | Starts the model each time you log in |
+| `local-ai update` | Gets the newest version of local-ai |
 | `local-ai guide` | Shows every command |
+
+Each command ends with what to do next. In `status` and `health`, `✓` means fine, `!` means worth fixing, `✗` means broken, and `○` means off or not used.
 
 ### If you have more than one model
 

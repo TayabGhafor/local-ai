@@ -37,7 +37,7 @@ def ai(*words, **more):
     return run([LAUNCHER] + list(words), **more)
 
 
-run([sys.executable, os.path.join(ROOT, "setup-local-ai.py")], ["Installed the local-ai command"])
+run([sys.executable, os.path.join(ROOT, "setup-local-ai.py")], ["The local-ai command is installed"])
 
 # Does a new Terminal window find the command?
 if WINDOWS:
@@ -49,11 +49,11 @@ else:
 
 ai("guide", expect=["LOCAL AI GUIDE"])
 ai("llm-setup", os.path.abspath(sys.argv[2]), expect=["Ready:"])
-ai("status", expect=["Running       Qwen3"])
+ai("status", expect=["Qwen3", "running and ready"])
 ai("test", expect=["Answer", "Speed"])
 ai("setup", "open-code", expect=["Settings: updated"])
 ai("open-code", "status", expect=["1 of 1 connected"])
-ai("health", expect=["COMPUTER"])
+ai("health", expect=["Computer"])
 ai("stop", expect=["All models are stopped"])
 ai("start", expect=["Ready:"])
 ai("clear-memory", expect=["1 model unloaded"])
@@ -82,8 +82,8 @@ for _ in range(90):
         break
 print(open(log, encoding="utf-8").read())
 time.sleep(5)       # the model must stay on after the start-up program has ended
-ai("status", expect=["Running       Qwen3"])
+ai("status", expect=["Qwen3", "running and ready"])
 ai("disable", "background", expect=["Background start is off"])
 ai("stop", "all", expect=["All models are stopped"])
-ai("uninstall", "--yes", expect=["Removed"])
+ai("uninstall", "--yes", expect=["Removed the local-ai command"])
 print("\nEVERYTHING WORKED")

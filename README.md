@@ -76,9 +76,40 @@ Restart OpenCode and choose the model whose name ends in **(local)**.
 | Command | What it does |
 |---|---|
 | `local-ai menu` | Shows the menu |
+| `local-ai update` | Updates local-ai to the newest version |
+| `local-ai --version` | Shows your version and what's new |
 | `local-ai guide` | Shows the full guide |
 | `local-ai help COMMAND` | Explains one command |
 | `local-ai uninstall` | Removes the command; your models and settings are kept |
+
+### What the answers look like
+
+Every command says what happened and what to do next. For example, `local-ai health`:
+
+```text
+Model apps
+  ✓ LM Studio     on, only reachable from this computer
+  ○ Ollama        not installed
+
+Models
+  ✓ Installed     1
+  ! Running       my-model with room for 8,192 tokens, too small for OpenCode
+
+! Found 1 warning
+
+How to fix it
+  local-ai start "my-model"   Fixes: Running
+```
+
+`✓` means fine, `!` means worth fixing, `✗` means broken, and `○` means off or not used. Colours are used where the Terminal supports them. To turn them off, set `NO_COLOR=1`.
+
+If you mistype a command, it suggests the closest one.
+
+### Updates
+
+`local-ai update` downloads the newest version from GitHub, checks that it runs on your computer, and only then replaces the old one. Your models and settings are kept. It's the only `local-ai` command that goes online, and it never checks for updates by itself.
+
+While this repository is private, updating also needs [GitHub's command-line tool](https://cli.github.com), signed in to an account that has access.
 
 ### Options
 
@@ -144,6 +175,7 @@ It never needs administrator rights, and it keeps your original model files.
 
 - Without a graphics card, the first reply in OpenCode can take 10 minutes or more.
 - LM Studio must be able to run without its window for background start. `local-ai` tells you if that needs turning on.
+- Models that make pictures or video can't be used. LM Studio, Ollama and llama.cpp only answer in text.
 - Separate picture add-ons (`mmproj` files) aren't installed. To use one, add the model inside your model app.
 
 ## How it's tested
