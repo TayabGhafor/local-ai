@@ -1013,10 +1013,23 @@ def start_llama_server(m, pc, context):
 def stop_process(pid):
     try:
         os.kill(pid, signal.SIGTERM)
-        if os.name != "nt":
-            wait_for(lambda: os.waitpid(pid, os.WNOHANG)[0] == pid, 10)
     except OSError:
-        pass        # already gone, or not started by this run
+        return      # already gone
+
+    def gone():
+        try:
+            if os.name == "nt":
+                return llama_loaded() is None
+            try:
+                if os.waitpid(pid, os.WNOHANG)[0] == pid:
+                    return True
+            except ChildProcessError:
+                pass        # started by an earlier run
+            os.kill(pid, 0)
+            return False
+        except OSError:
+            return True
+    wait_for(gone, 20)      # its memory is only free once it has closed
 
 
 def unload(item, lms):

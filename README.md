@@ -2,13 +2,11 @@
 
 **Set up AI models on your own computer and use them in [OpenCode](https://opencode.ai), with one simple command.**
 
-[![Check](https://github.com/TayabGhafor/local-ai/actions/workflows/check.yml/badge.svg)](https://github.com/TayabGhafor/local-ai/actions/workflows/check.yml)
-
 You download a model file. `local-ai` installs it in LM Studio, Ollama or llama.cpp, picks settings that suit your computer, starts it, and connects it to OpenCode.
 
 - **Private:** models run on your computer, and `local-ai` warns you if other devices can reach them.
 - **Simple:** choose from lists, or type one command.
-- **Works on Linux, macOS and Windows.**
+- **Made for Linux, macOS and Windows.** See [how it's tested](#how-its-tested).
 - **One file:** it only needs Python 3.8 or newer.
 
 ## Quick start
@@ -150,12 +148,12 @@ It never needs administrator rights, and it keeps your original model files.
 
 ## How it's tested
 
-GitHub runs these checks on Linux, macOS and Windows after every change:
+| System | Tested so far |
+|---|---|
+| Linux | For real, with LM Studio, Ollama and llama.cpp, including answers through OpenCode |
+| macOS, Windows | **Simulated only.** It hasn't run on a real Mac or Windows computer yet, so please report any problems |
 
-- simulated tests of many computers, apps and mistakes
-- a real run with llama.cpp and a tiny model: install, start, test, stop, background start and uninstall
-
-LM Studio, Ollama and real answers through OpenCode were tested by hand on Linux only.
+This repository also has an automatic GitHub check (`.github/workflows/check.yml`) that runs the script on real Linux, macOS and Windows machines. It hasn't completed a run yet.
 
 To run the simulated tests yourself: `python3 tests/test_local_ai.py`
 
