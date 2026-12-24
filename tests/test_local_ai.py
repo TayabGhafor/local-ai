@@ -13,6 +13,7 @@ import platform
 import shutil
 import socket
 import struct
+import subprocess
 import sys
 import tempfile
 import threading
@@ -449,7 +450,7 @@ class StartAndStop(unittest.TestCase):
         w.m.script_path = lambda: SCRIPT
         self.assertIn("Ready", w()[0])
         self.assertIn("Running: tiny-1b", w()[0])
-        self.assertIn("Model apps", w(answers=["12"])[0])
+        self.assertIn("Model apps", w(answers=["14"])[0])
 
     def test_opencode_untouched_until_set_up(self):
         w = World(self)
@@ -713,6 +714,132 @@ shutil.copy(%r, sys.argv[sys.argv.index("-o") + 1])
             with self.assertRaises(w.m.Problem):
                 w.m.download(part[:3] + ("0" * 64,), path + "2")
         self.assertEqual(os.listdir(os.path.dirname(path)), ["file"])
+
+
+FAKE_COLAB = r"""#!@PYTHON@
+import json, os, shutil, sys
+home, args = "@HOME@", sys.argv[1:]
+on = home + "/sessions"
+open(home + "/calls", "a").write(json.dumps(args) + "\n")
+if args[0] == "sessions":
+    print(open(on).read())
+elif args[0] == "usage":
+    print("Current balance: 123.45 compute units")
+elif args[0] == "new":
+    if args[-1] in "@ALLOWED@".split():
+        open(on, "a").write("[local-ai] x | Hardware: %s | Shape: Standard\n" % args[-1])
+        print("Session READY.")
+    else:
+        print("Allocation refused (precondition failed)." if open(on).read() else "Backend returned HTTP 503")
+elif args[0] == "stop":
+    kept = [x for x in open(on) if not x.startswith("[%s]" % args[2])]
+    open(on, "w").writelines(kept)
+elif args[0] == "exec":
+    shutil.copy(args[-1], home + "/sent.py")
+    print("LA:" + json.dumps({"stage": "download", "part": 0.5}))
+    print("LA:" + json.dumps({"stage": "draw", "step": 3}))
+    print("LA:" + json.dumps({"stage": "@END@", "text": "boom"}))
+elif args[0] == "download":
+    shutil.copy(home + "/sample.png", args[-1])
+"""
+
+
+class Online(unittest.TestCase):
+    """--online, with a pretend version of Google's Colab tool."""
+    def world(self, sessions="", allowed="L4 T4", end="done", ready=True):
+        if os.name == "nt":
+            self.skipTest("--online isn't for Windows")
+        w = World(self)
+        m = w.m
+        m.ONLINE_DIR = os.path.join(w.home, "colab")
+        png(os.path.join(w.home, "sample.png"))
+        w.log, w.on = os.path.join(w.home, "calls"), os.path.join(w.home, "sessions")
+        with open(w.on, "w") as f:
+            f.write(sessions)
+        os.makedirs(os.path.join(m.ONLINE_DIR, "bin"))
+        text = FAKE_COLAB
+        for name, value in (("PYTHON", sys.executable), ("HOME", w.home), ("ALLOWED", allowed), ("END", end)):
+            text = text.replace("@%s@" % name, value)
+        with open(m.online_tool(), "w", encoding="utf-8") as f:
+            f.write(text)
+        os.chmod(m.online_tool(), 0o755)
+        m.keep_awake, pretend = lambda pid: None, m.run
+
+        def run(cmd, timeout=60):
+            if cmd[0] != m.online_tool():
+                return pretend(cmd, timeout)
+            r = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8")
+            return r.returncode == 0, r.stdout, r.stdout
+        m.run = run
+        real_sleep = m.time.sleep
+        m.time.sleep = lambda seconds: None
+        self.addCleanup(setattr, m.time, "sleep", real_sleep)
+        if ready:
+            m.change_state(online_accepted="2026-01-01")
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(w.home)
+        return w
+
+    def calls(self, w, name):
+        with open(w.log) as f:
+            return [x for x in map(json.loads, f) if x[0] == name]
+
+    def test_picture(self):
+        w = self.world(allowed="T4")
+        text = "a \"cat\" 'and' \\ {dog} \u00e9 $(ls) ''' \"\"\" x"
+        out, problem = w("image", text, "--online", "--output", "x.png", "--seed", "4", "--size", "large")
+        self.assertIsNone(problem, out)
+        self.assertTrue(os.path.isfile("x.png"))
+        self.assertEqual([c[-1] for c in self.calls(w, "new")], ["L4", "T4"])
+        with open("sent.py", encoding="utf-8") as f:        # what was sent is right, whatever was typed
+            sent, seen = f.read(), []
+        exec(sent.replace("\nlocal_ai_worker(json", "\nseen.append(json"), {"seen": seen})
+        asked = seen[0]
+        self.assertEqual((asked["prompt"], asked["width"], asked["seed"], len(asked["sigmas"])), (text + ".", 1024, 4, 9))
+        self.assertTrue(all("/main/" not in p["url"] and len(p["sha256"]) == 64 for p in asked["parts"]))
+        w("image", "a dog", "--online")
+        self.assertEqual(len(self.calls(w, "new")), 2)      # the card is used again
+        self.assertIn("Google graphics card", w("status")[0])
+
+    def test_other_cards_are_left_alone(self):
+        other = "[mine] y | Hardware: A100 | Shape: Standard\n"
+        w = self.world(sessions=other, allowed="")
+        self.assertIn("because one (A100) is already on", w("image", "a cat", "--online")[1])
+        w = self.world(sessions=other)
+        w("image", "a cat", "--online")
+        self.assertIsNone(w("online", "stop")[1])
+        self.assertEqual(self.calls(w, "stop"), [["stop", "-s", "local-ai"]])
+        with open(w.on) as f:
+            self.assertEqual(f.read(), other)
+
+    def test_problems(self):
+        w = self.world(end="error")
+        self.assertIn("boom", w("image", "a cat", "--online")[1])
+        self.assertEqual([f for f in os.listdir(w.home) if f.endswith(".png")], ["sample.png"])
+        self.assertIn("connection to Google Colab was lost", self.world(end="draw")("image", "a cat", "--online")[1])
+        self.assertIn("no free graphics card", self.world(allowed="")("image", "a cat", "--online")[1])
+        w = self.world(ready=False)
+        self.assertIn("needs your permission", w("image", "a cat", "--online")[1])
+        self.assertIn("Nothing was changed", w("image", "a cat", "--online", answers=["no"])[0])
+        self.assertFalse(os.path.exists(w.log))             # nothing went online
+        w = self.world()
+        w.m.online = lambda *a, **k: (False, "visit https://accounts.google.com/...")
+        self.assertIn("not signed in", w("image", "a cat", "--online")[1])
+        w.m.SYSTEM = "Windows"
+        self.assertIn("doesn't work on Windows", w("image", "a cat", "--online")[1])
+
+    def test_background_and_setup(self):
+        w, started = self.world(), []
+        w.m.spawn = lambda command, log: started.append(command) or os.getpid()
+        self.assertIsNone(w("image", "a cat", "--background", "--online")[1])
+        self.assertIn("--online", started[0])
+        self.assertIn("123.45", w("setup", "online")[0])
+
+    def test_never_online_by_itself(self):
+        w = self.world()
+        w("image", "a cat")
+        w("status")
+        self.assertFalse(os.path.exists(w.log))
 
 
 class Run(unittest.TestCase):

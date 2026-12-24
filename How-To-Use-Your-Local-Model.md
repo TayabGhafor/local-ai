@@ -23,6 +23,7 @@ It starts the model you used last and shows a menu. Wait for **"Ready"**, then o
 | `local-ai start code` | Starts your best model for a job: `code`, `security`, `plan`, `images` or `quick` |
 | `local-ai run` | Opens a chat, or the picture maker for picture models |
 | `local-ai image` | Makes a picture from your description |
+| `local-ai image --online` | Makes it much faster with a Google graphics card, but not privately |
 | `local-ai stop` | Stops a model; choose one or `all` if several are running |
 | `local-ai clear-memory` | Stops every model and gives the memory back |
 | `local-ai status` | Shows what's running |
@@ -191,6 +192,16 @@ This gives the model's memory back to your computer. If several models are runni
 The picture appears in the Terminal and is saved in `Pictures/local-ai`. Afterwards you can open it, make another like it, or change something and try again.
 
 **How long it takes:** On a laptop with an Intel i7-8665U and no graphics card, a small picture took about 11 minutes with the laptop plugged in. Start small, and make a bigger one once you like the result.
+
+**Make it faster:** add `--online` to use a graphics card in your Google Colab account.
+
+```bash
+local-ai image "a red bicycle by a lake" --online
+```
+
+A small picture then takes about 30 seconds, and a large one under 2 minutes. The first one takes about 3 minutes longer. The card switches itself off after 10 minutes without a picture, or right away with `local-ai online stop`.
+
+> **`--online` isn't private.** Your description and picture go through Google. For anything private, leave it out.
 
 **Write a good description.** Say who or what, where, and what is happening:
 

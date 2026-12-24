@@ -148,6 +148,8 @@ local-ai image
 
 The first command downloads a picture model (up to 9.9 GB) and adds `/image` to OpenCode. The second asks what you want to see and makes it. More in [How to use your local model](How-To-Use-Your-Local-Model.md#10-make-pictures).
 
+Too slow? If you have Google Colab units, run `local-ai setup online`, then add `--online` when you make a picture. It's much faster, but your description and picture go through Google.
+
 ---
 
 ## What speed to expect
@@ -180,6 +182,7 @@ Start with `local-ai health`. It shows what's wrong and how to fix it. `local-ai
 ## Remove things
 
 - **The command:** `local-ai uninstall`. Your models and settings are kept.
+- **Online pictures:** run `~/.local/share/local-ai/colab/bin/colab logout`, then delete the `.local/share/local-ai/colab` folder in your home folder. You can also remove the access in [your Google account](https://myaccount.google.com/connections).
 - **The picture model:** delete the `.local/share/local-ai/images` folder in your home folder.
 - **A model:** delete it inside LM Studio or Ollama. For llama.cpp, delete the `.gguf` file.
 

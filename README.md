@@ -4,7 +4,7 @@
 
 You download a model file. `local-ai` installs it in LM Studio, Ollama or llama.cpp, picks settings that suit your computer, starts it, and connects it to OpenCode. You can also chat and [make pictures](#make-pictures) in the Terminal.
 
-- **Private:** models run on your computer, and `local-ai` warns you if other devices can reach them.
+- **Private:** models run on your computer unless you add `--online` to make pictures faster, and `local-ai` warns you if other devices can reach them.
 - **Simple:** choose from lists, or type one command.
 - **Made for Linux, macOS and Windows.** See [how it's tested](#how-its-tested).
 - **One file:** it only needs Python 3.8 or newer.
@@ -51,6 +51,8 @@ Restart OpenCode and choose the model whose name ends in **(local)**.
 | `local-ai stop` | Stops a model; choose one or `all` if several are running |
 | `local-ai run` | Opens a chat for text models, or the picture maker for picture models |
 | `local-ai image` | Makes a picture from your description |
+| `local-ai image --online` | Makes it much faster with a Google graphics card. [Not private](#faster-pictures-with-google-colab) |
+| `local-ai online stop` | Switches that Google card off |
 | `local-ai clear-memory` | Stops every model and gives the memory back |
 
 ### Set up
@@ -60,6 +62,7 @@ Restart OpenCode and choose the model whose name ends in **(local)**.
 | `local-ai llm-setup` | Installs a model file: choose one it finds, or paste its path |
 | `local-ai setup open-code` | Connects your models to OpenCode with recommended settings |
 | `local-ai setup images` | Downloads the picture model and adds `/image` to OpenCode |
+| `local-ai setup online` | Signs you in to Google Colab for `--online` |
 | `local-ai tune` | Resets your models in OpenCode to the recommended settings |
 | `local-ai enable background` | Starts your model each time you log in |
 | `local-ai disable background` | Turns that off |
@@ -114,7 +117,7 @@ If you mistype a command, it suggests the closest one.
 
 ### Updates
 
-`local-ai update` downloads the newest version from GitHub, checks that it runs on your computer, and only then replaces the old one. Your models and settings are kept. Only `local-ai update` and the picture model's download go online, and it never checks for updates by itself.
+`local-ai update` downloads the newest version from GitHub, checks that it runs on your computer, and only then replaces the old one. Your models and settings are kept. Only `local-ai update`, the picture model's download and `--online` go online, and it never checks for updates by itself.
 
 While this repository is private, updating also needs [GitHub's command-line tool](https://cli.github.com), signed in to an account that has access.
 
@@ -128,6 +131,7 @@ While this repository is private, updating also needs [GitHub's command-line too
 | `--include-big` | Allows a model that looks too big (it can freeze your computer) |
 | `--port N` | Also looks for a model app on this port |
 | `--background` | With `image`: makes the picture in the background |
+| `--online` | With `image`: uses a Google graphics card (faster, not private) |
 | `--yes` | Asks no questions and uses the recommended choices |
 
 ## Make pictures
@@ -160,6 +164,31 @@ While it draws, you see the step, time so far, time left and finish time. Then t
 - **Memory:** about 6 GB should be free for a small picture, 7 GB for medium and 11 GB for large.
 
 It uses [Qwen Image 2.1 Turbo](https://huggingface.co/unsloth/Qwen-Image-2.1-Turbo-GGUF) with [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp), because LM Studio, Ollama and llama.cpp can't make pictures. If LM Studio already has a matching text reader (Qwen3-VL 8B), it's reused and the download is 4.9 GB. There's no version for Intel Macs or ARM computers running Linux or Windows.
+
+### Faster pictures with Google Colab
+
+If your computer is slow, `--online` draws the picture on a graphics card in your own [Google Colab](https://colab.research.google.com) account:
+
+```bash
+local-ai setup online                              # first time only: sign in
+local-ai image "a red bicycle by a lake" --online
+local-ai online stop                               # switch the card off early
+```
+
+| Picture | Laptop without a graphics card | `--online`, once the card is on |
+|---|---|---|
+| Small (512 x 512) | About 11 minutes | About 30 seconds |
+| Large (1024 x 1024) | About an hour (estimate) | About 1 minute 40 seconds |
+
+Measured with an Intel i7-8665U laptop and Colab's T4 card. The first picture takes about 3 minutes longer, because the card has to get the model.
+
+- **Not private:** your description and picture go through Google. Without `--online`, nothing changes and everything stays on your computer.
+- **Cost:** it uses your Colab compute units, about 1 to 2 an hour while the card is on. The card switches itself off after 10 minutes without a picture. Google AI Pro includes 200 units a month.
+- **Your other Colab work is safe:** `local-ai` only uses and stops its own card.
+- **Cards aren't guaranteed.** If none is free, it says so, and you can try later or make the picture on your computer.
+- **The sign-in allows more than this needs,** including Google Cloud. That's how [Google's tool](https://github.com/googlecolab/google-colab-cli) works; `local-ai` only uses Colab. To sign out: `~/.local/share/local-ai/colab/bin/colab logout`
+- **Rules:** [Colab's rules](https://research.google.com/colaboratory/faq.html) apply (no deepfakes, for example), and the model's [licence](https://huggingface.co/Qwen/Qwen-Image-2.1-Turbo/blob/main/LICENSE) allows only non-commercial research and evaluation.
+- Works on Linux and macOS with Python 3.12 or newer, not on Windows.
 
 ## Choose a model for the job
 
@@ -199,6 +228,7 @@ For apps in the last row, start the model in the app. `local-ai` then connects i
 | Your PATH | One marked line in your shell's start-up file, or your user PATH on Windows; only if needed |
 | Its own notes | `~/.config/local-ai` |
 | The picture model | `~/.local/share/local-ai/images`, or `%LOCALAPPDATA%\local-ai\images` on Windows. Only if you set it up |
+| Google's Colab tool | `~/.local/share/local-ai/colab`. Only if you set up `--online` |
 | Your pictures | `Pictures/local-ai`, or the current folder when used from OpenCode or a script |
 | OpenCode settings | `~/.config/opencode`. It makes a backup before adding or resetting models |
 | Start at login | Only if you turn it on |
@@ -223,7 +253,7 @@ It never needs administrator rights, and it keeps your original model files.
 
 | System | Tested so far |
 |---|---|
-| Linux | For real, with LM Studio, Ollama and llama.cpp, including answers through OpenCode. Pictures were made on the processor only, not on a graphics card. Start at login was tested by running its start-up command, not by restarting a computer |
+| Linux | For real, with LM Studio, Ollama and llama.cpp, including answers through OpenCode. Pictures were made on the processor, and online with a Colab T4 card. Start at login was tested by running its start-up command, not by restarting a computer |
 | macOS, Windows | **Simulated only.** It hasn't run on a real Mac or Windows computer yet, so please report any problems |
 
 This repository also has an automatic GitHub check (`.github/workflows/check.yml`) that runs the script on real Linux, macOS and Windows machines. It hasn't completed a run yet.

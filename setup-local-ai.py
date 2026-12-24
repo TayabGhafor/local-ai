@@ -39,11 +39,10 @@ import urllib.request
 import zipfile
 import zlib
 
-VERSION = "1.2.1"
-WHATS_NEW = ["The first time, it shows what it will change and asks for your permission",
-             "local-ai run opens a chat or the picture maker, depending on the model",
-             "local-ai image makes pictures on your own computer and shows them in the Terminal",
-             "Loaders show the time so far, and the time left when it's known"]
+VERSION = "1.3.0"
+WHATS_NEW = ["local-ai image --online makes pictures with a graphics card in your Google Colab account, much faster",
+             "local-ai online stop switches that card off; it also switches itself off after 10 idle minutes",
+             "Pictures are still made on your own computer unless you add --online"]
 REPO = "TayabGhafor/local-ai"      # where updates come from
 MARKER = "local-ai launcher"       # marks files this script created
 GB = 1e9
@@ -124,7 +123,10 @@ COMMANDS = {
               '  local-ai image "a red bicycle beside a lake"         start with your description\n'
               '  local-ai image "a fox" --type cartoon --size medium  choose the details yourself\n'
               "It suggests a type, look, angle, light, shape and size, and you can change each one. The picture is\n"
-              "saved, shown in the Terminal and never leaves your computer. Extra options:\n" + "@PICTURE@"),
+              "saved, shown in the Terminal and never leaves your computer, unless you add --online: that uses a graphics card\n"
+              "in your Google Colab account, which is much faster but not private. Extra options:\n" + "@PICTURE@"),
+    "online-stop": ("Every day", "online stop", "Switch off the Google graphics card",
+                    "Only switches off the card that local-ai started. It also switches itself off after 10 minutes without a picture."),
     "clear-memory": ("Every day", "clear-memory", "Stop every model and give the memory back",
                      "Unloads all models from LM Studio, Ollama and llama.cpp, and stops the model servers it can.\n"
                      "Your downloaded model files are kept."),
@@ -140,6 +142,9 @@ COMMANDS = {
     "setup-images": ("Set up", "setup images", "Download the picture model and add /image to OpenCode",
                      "Downloads what's missing: up to 9.9 GB, or 4.9 GB if you already have the text reader in LM Studio.\n"
                      "It carries on where it stopped if you're cut off, and checks every file."),
+    "setup-online": ("Set up", "setup online", "Prepare --online: sign in to Google Colab",
+                     "Installs Google's Colab tool and signs you in, so local-ai image --online can use a Google graphics card.\n"
+                     "Runs by itself the first time you use --online. Works on Linux and macOS with Python 3.12 or newer."),
     "tune": ("Set up", "tune", "Reset your models in OpenCode to the recommended settings",
              "REPLACES the conversation size, abilities and answer style saved for your local models.\n"
              "A backup is made first. Run 'local-ai start' afterwards to apply it."),
@@ -165,7 +170,7 @@ COMMANDS = {
     "menu": ("Help", "menu", "Choose what to do from a numbered list", "Good if you don't want to remember commands."),
     "update": ("Help", "update", "Update local-ai to the newest version",
                "Downloads the newest version from GitHub, checks it, and installs it. Your models and settings are kept.\n"
-               "Only this and 'local-ai setup images' go online. It never checks for updates by itself."),
+               "Only this, 'local-ai setup images' and --online go online. It never checks for updates by itself."),
     "guide": ("Help", "guide", "Show the full guide", "For help with one command: local-ai help COMMAND"),
     "install": ("Help", "install", "Install or update the local-ai command", "Runs by itself the first time."),
     "uninstall": ("Help", "uninstall", "Remove the local-ai command",
@@ -179,6 +184,7 @@ OPTIONS = {
     "--port N": "also look for a model app on this port",
     "--yes": "don't ask questions; use the recommended choice",
     "--background": "with image: make it in the background",
+    "--online": "with image: use a Google graphics card (faster, not private)",
 }
 # Other ways to type a command. The longest match wins.
 PHRASES = {
@@ -186,7 +192,8 @@ PHRASES = {
     "disable background": "disable-background", "background enable": "enable-background",
     "background disable": "disable-background", "clear memory": "clear-memory", "llm setup": "llm-setup",
     "setup llm": "llm-setup", "open-code test": "open-code-test", "open-code status": "open-code-status", "upgrade": "update", "chat": "run", "picture": "image", "images": "image",
-    "setup images": "setup-images", "setup image": "setup-images", "setup pictures": "setup-images",
+    "setup images": "setup-images", "setup online": "setup-online", "setup colab": "setup-online",
+    "online setup": "setup-online", "online stop": "online-stop", "stop online": "online-stop", "setup image": "setup-images", "setup pictures": "setup-images",
     "image setup": "setup-images", "stats": "status",
     "test open-code": "open-code-test", "check": "list", "models": "list", "use": "start",
     "--help": "guide", "-h": "guide", "--version": "version", "-v": "version", "--check": "list",
@@ -1713,7 +1720,7 @@ def get_permission():
     print("\nIt will not:\n")
     for text in ("Ask for your administrator (root) password, or change your operating system",
                  "Delete your model files or documents",
-                 "Send your chats or pictures anywhere"):
+                 "Send your chats or pictures anywhere, unless you choose --online"):
         print("  %s %s" % (mark("fail"), text))
     print()
     if interactive():
@@ -1949,8 +1956,8 @@ CHOICES = {
         ("Eye level", "seen at eye level", r"eye level"),
         ("Close-up", "close-up with fine detail", r"close-?up|macro|detail\w*|face|portrait|flower|food"),
         ("Wide view", "wide view showing the surroundings", r"wide|landscape|mountains?|city|skyline|valley|panorama\w*|beach|lake"),
-        ("From above", "seen from above", r"above|aerial|top|drone|overhead|map"),
-        ("From below", "seen from below, looking up", r"below|low angle|tower|skyscraper|giant"),
+        ("From above", "seen from above", r"(?:from|seen) above|aerial|top view|drone|overhead|map"),
+        ("From below", "seen from below, looking up", r"(?:from|seen) below|low angle|looking up|tower|skyscraper|giant"),
         ("Side view", "seen from the side", r"side|profile|car|bicycle|train"),
         ("Flat and straight on", "flat, straight-on view", r"logo|icon|poster|pixel|flat")]),
     "light": ("Which light?", [
@@ -2271,10 +2278,13 @@ def picture_path(description, wanted=None):
 
 
 def picture_time(width, height):
-    """Expected seconds for this size, from earlier pictures on this computer, or None."""
-    exact = usual_time("picture:%dx%d" % (width, height))
+    """Expected seconds for this size, from earlier pictures made the same way, or None."""
+    kind = "online" if "--online" in OPTS else "picture"
+    exact = usual_time("%s:%dx%d" % (kind, width, height))
     if exact:
         return exact
+    if kind == "online":
+        return next((ONLINE_TIME[size] for size in SIZES for shape in SHAPES if picture_size(size, shape) == (width, height)), None)
     best = None
     for key, seconds in (read_state().get("times") or {}).items():
         m = re.match(r"picture:(\d+)x(\d+)$", key)
@@ -2408,7 +2418,11 @@ def picture_in_background(words, path, width, height):
     for name in ("--type", "--look", "--angle", "--light", "--shape", "--size", "--seed"):
         if name in OPTS:
             command += [name, str(OPTS[name])]
-    pid, guess = spawn(command, "picture.log"), picture_time(width, height)
+    guess = picture_time(width, height)
+    if "--online" in OPTS:
+        command.append("--online")
+        guess += 20 if card_recent() else 240      # a new card has to download the model first
+    pid = spawn(command, "picture.log")
     change_state(picture={"pid": pid, "path": path, "began": time.time(), "guess": guess})
     done("Your picture is being made in the background")
     print("  It will be saved here: " + path)
@@ -2497,10 +2511,11 @@ def do_image(pc, models, lms, words):
         raise Problem("--seed needs a whole number, such as --seed 42")
     if not interactive() and not words:
         raise Problem("say what the picture should show.", ('local-ai image "a red bicycle beside a lake"', "Use your own words"))
-    if not set_up_pictures(pc, lms):
+    far = "--online" in OPTS
+    if not (set_up_online() if far else set_up_pictures(pc, lms)):
         return cancelled()
     if interactive():
-        box("LOCAL AI PICTURE MAKER", [IMAGE_NAME + ", running on this computer"])
+        box("LOCAL AI PICTURE MAKER", [IMAGE_NAME + (", online with Google Colab (not private)" if far else ", running on this computer")])
         if not words:
             print("\nDescribe your picture. Say who or what, where, and what is happening.")
             print(paint("For example: an old lighthouse on a cliff, waves crashing below, seagulls in the sky", "grey"))
@@ -2518,23 +2533,30 @@ def do_image(pc, models, lms, words):
             chosen = {n: pick_choice(n, OPTS["--" + n]) for n in CHOICES if "--" + n in OPTS}
             text, shape, size = "", OPTS.get("--shape", "square"), OPTS.get("--size", "small")
         prompt, (width, height) = full_prompt(description, chosen, text), picture_size(size, shape)
-        room_for_picture(lms, pc, width, height)
+        if not far:
+            room_for_picture(lms, pc, width, height)
         path = picture_path(description, None if again else OPTS.get("--output"))
         if "--background" in OPTS:
             return picture_in_background(description, path, width, height)
         seed = int(OPTS["--seed"]) if "--seed" in OPTS and not again else random.randrange(1, 10 ** 6)
         heading("Making your picture")
         print("  Started at %s. Press Ctrl+C to stop." % time.strftime("%H:%M"))
-        print("  Keep the lid open: if the computer sleeps, the drawing pauses until it wakes.")
-        if not picture_time(width, height):
+        if far and not card_recent():
+            print("  The first picture takes about 3 minutes longer, while Google's computer gets ready.")
+        if not far:
+            print("  Keep the lid open: if the computer sleeps, the drawing pauses until it wakes.")
+        if not far and not picture_time(width, height):
             print("  Without a graphics card, a small picture can take 10 minutes or more. The time left appears after step 1.")
-        spent = make_picture(prompt, width, height, seed, path, lms, pc)
+        spent = (make_picture_online if far else make_picture)(prompt, width, height, seed, path, lms, pc)
         if interactive():
             show_picture(path)
         done("Your picture is ready")
         for name, value in (("Saved as", path), ("Time taken", in_words(spent)), ("Size", "%d x %d dots" % (width, height)),
                             ("Directions", prompt), ("Seed", str(seed))):
             print("  %-12s %s" % (name, value))
+        if far:
+            print("  The Google card stays on for %d minutes, so the next picture is quicker." % ONLINE_IDLE)
+            print("  To switch it off now: local-ai online stop")
         if not interactive():
             return
         while True:
@@ -2589,7 +2611,352 @@ when it should be ready, using the command's own output.
 """
 
 
-# ---------- 8. chatting in the Terminal ----------
+# ---------- 8. making pictures online, with Google Colab ----------
+
+ONLINE_DIR = os.path.join(INSTALL_DIR, "colab")
+ONLINE_TOOL = "google-colab-cli==0.8.1"
+ONLINE_NAME = "local-ai"        # the name of our own card; other cards in the account are never touched
+ONLINE_CARDS = ("L4", "T4")     # fastest first; both are cheap
+ONLINE_IDLE = 10                # minutes without a picture before the card switches itself off
+ONLINE_TIME = {"small": 17, "medium": 45, "large": 80}      # seconds, measured on a T4
+ONLINE_TERMS = ("A picture from --online is made by a computer at Google, not by yours. That means:",
+                ["Your description and picture go through Google",
+                 "It uses the compute units in your Google Colab account, about 1 to 2 an hour while the card is on",
+                 "Google's rules apply. For example, no deepfakes",
+                 "Google's sign-in asks for more than this needs, including Google Cloud. local-ai only uses Colab"])
+# Fixed versions of the same files, so what is downloaded can't change.
+UNCENSORED_READER = ("Qwen-Image-2.1-Turbo-Uncensored-AD-Q4_K.gguf", FACE + "AtomicChat/Qwen-Image-2.1-Turbo-Uncensored-GGUF/resolve/"
+                     "881a778e306c44920e42536def3e52c3a3ecc7cd/", 5287517120,
+                     "8123f36d2b3e562deef164dffdae33bdb1d152797ad10bb630827eaa7bce795d")
+ONLINE_VERSIONS = {DRAWER: "bd53e520a64472adaff780da0b2f2d7eb1605e30", DECODER: "aacf31a6d48e707f352ecba714cee0680da3479b",
+                   READER: "f982a07559d4a2f6c8744d840bf6fccab30eea96"}
+
+# This part runs on the Colab computer. It reports each step as a line that starts with "LA:".
+ONLINE_WORKER = r'''
+def local_ai_worker(ask):
+    import base64, hashlib, json, os, subprocess, sys, time, urllib.request, zipfile
+    home = "/content/local-ai"
+    os.makedirs(home, exist_ok=True)
+    server = "http://127.0.0.1:8368/sdcpp/v1/"
+
+    def tell(**what):
+        print("LA:" + json.dumps(what), flush=True)
+
+    def call(path, body=None, timeout=20):
+        data = None if body is None else json.dumps(body).encode()
+        request = urllib.request.Request(server + path, data, {"Content-Type": "application/json"})
+        with urllib.request.urlopen(request, timeout=timeout) as reply:
+            return json.load(reply)
+
+    def used():
+        with open(home + "/used", "w") as f:
+            f.write(str(time.time()))
+
+    def answering():
+        try:
+            call("capabilities", timeout=5)
+            return True
+        except Exception:
+            return False
+
+    # Switch this computer off when nobody has used it for a while, so it doesn't waste compute units.
+    used()
+    if not os.path.exists(home + "/watch.py"):
+        with open(home + "/watch.py", "w") as f:
+            f.write("""import os, time, urllib.request
+while True:
+    time.sleep(20)
+    if time.time() - os.path.getmtime("%s/used") > %d:
+        urllib.request.urlopen(urllib.request.Request("http://" + os.environ["TBE_RUNTIME_ADDR"] + "/unassign", b""))
+""" % (home, ask["idle"]))
+        subprocess.Popen([sys.executable, home + "/watch.py"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
+    try:
+        if not answering():
+            parts, loads, total = ask["parts"], [], sum(p["size"] for p in ask["parts"])
+            for p in parts:
+                p["path"] = home + "/" + p["name"]
+                if not (os.path.exists(p["path"]) and os.path.getsize(p["path"]) == p["size"]):
+                    loads.append(subprocess.Popen(["curl", "-fsSL", "--retry", "3", "-C", "-", "-o", p["path"], p["url"]]))
+            tools = subprocess.Popen("apt-get install -y -qq libvulkan1 libxext6 libegl1 > %s/apt.log 2>&1" % home, shell=True)
+            while any(x.poll() is None for x in loads):
+                have = sum(os.path.getsize(p["path"]) for p in parts if os.path.exists(p["path"]))
+                tell(stage="download", part=have / total)
+                used()
+                time.sleep(1)
+            tools.wait()
+            for p in parts:
+                if not os.path.exists(p["path"]) or os.path.getsize(p["path"]) != p["size"]:
+                    raise RuntimeError("couldn't download " + p["name"])
+            engine = parts[0]["path"]
+            with open(engine, "rb") as f:
+                if hashlib.sha256(f.read()).hexdigest() != parts[0]["sha256"]:
+                    raise RuntimeError("the picture program was damaged while downloading")
+            with zipfile.ZipFile(engine) as z:
+                z.extractall(home + "/engine")
+            os.chmod(home + "/engine/sd-server", 0o755)
+            os.chmod(home + "/engine/sd-cli", 0o755)
+            os.makedirs("/etc/vulkan/icd.d", exist_ok=True)
+            with open("/etc/vulkan/icd.d/nvidia_icd.json", "w") as f:       # Colab's driver works without a screen this way
+                json.dump({"file_format_version": "1.0.0", "ICD": {"library_path": "libEGL_nvidia.so.0", "api_version": "1.3.0"}}, f)
+            devices = subprocess.run([home + "/engine/sd-cli", "--list-devices"], capture_output=True, text=True).stdout
+            if "Vulkan0" not in devices:
+                raise RuntimeError("the picture program can't use this graphics card")
+            tell(stage="load")
+            with open(home + "/server.log", "wb") as log:
+                process = subprocess.Popen(
+                    [home + "/engine/sd-server", "--diffusion-model", parts[1]["path"], "--vae", parts[2]["path"], "--llm", parts[3]["path"],
+                     "--diffusion-fa", "--eager-load", "--listen-ip", "127.0.0.1", "--listen-port", "8368"],
+                    stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
+            end = time.time() + 300
+            while not answering():
+                if process.poll() is not None or time.time() > end:
+                    raise RuntimeError("the picture program didn't start")
+                time.sleep(1)
+        try:        # a picture that was stopped halfway
+            with open(home + "/job") as f:
+                call("jobs/%s/cancel" % f.read(), {})
+        except Exception:
+            pass
+        tell(stage="draw", step=0)
+        job = call("img_gen", {"prompt": ask["prompt"], "width": ask["width"], "height": ask["height"], "seed": ask["seed"],
+                               "output_format": "png", "sample_params": {
+                                   "sample_method": "euler", "sample_steps": len(ask["sigmas"]) - 1,
+                                   "custom_sigmas": ask["sigmas"], "guidance": {"txt_cfg": 1.0}}})["id"]
+        with open(home + "/job", "w") as f:
+            f.write(job)
+        last = None
+        while True:
+            state = call("jobs/" + job)
+            now = state.get("progress") or {}
+            seen = (now.get("stage"), now.get("completed"))
+            if seen != last:
+                last = seen
+                tell(stage="finish" if seen[0] in ("vae_decode", "encoding") else "draw", step=(seen[1] or 0) if seen[0] == "sampling" else 0)
+            if state["status"] in ("failed", "cancelled"):
+                raise RuntimeError(str((state.get("error") or {}).get("message") or state["status"]))
+            if state["status"] == "completed":
+                break
+            used()
+            time.sleep(0.4)
+        with open(home + "/out.png", "wb") as f:
+            f.write(base64.b64decode(state["result"]["images"][0]["b64_json"]))
+        used()
+        tell(stage="done")
+    except Exception as error:
+        tell(stage="error", text="%s" % error)
+'''
+
+
+def online_tool():
+    return os.path.join(ONLINE_DIR, "bin", "colab")
+
+
+def online(*words, **more):
+    """Run Google's Colab tool. Returns (worked, output)."""
+    os.environ["COLAB_CLI_ASSIGN_RETRIES"] = "0"        # local-ai tries again in its own way
+    worked, _, text = run([online_tool()] + list(words), more.get("timeout", 90))
+    return worked, text
+
+
+def signed_in(text):
+    return "accounts.google.com" not in text and "authorization code" not in text
+
+
+def our_card(text):
+    """The graphics card in our own session, or None."""
+    m = re.search(r"^\[%s\].*?Hardware: (\S+)" % re.escape(ONLINE_NAME), text, re.M)
+    return m.group(1) if m else None
+
+
+def card_recent():
+    """True if our card should still be on from the last picture."""
+    return time.time() - (read_state().get("online_card") or 0) < ONLINE_IDLE * 60
+
+
+def set_up_online():
+    """Permission, Google's tool and sign-in. Returns False if the person says no."""
+    if SYSTEM == "Windows":
+        raise Problem("--online doesn't work on Windows, because Google's Colab tool doesn't support it.",
+                      ("local-ai image", "Make pictures on this computer"))
+    if not read_state().get("online_accepted"):
+        heading("Making pictures online")
+        print("  " + ONLINE_TERMS[0])
+        for text in ONLINE_TERMS[1]:
+            print("  - " + text)
+        print()
+        if not interactive():
+            raise Problem("--online needs your permission first.", ("local-ai setup online", "Run this in a Terminal window"))
+        if ask("Do you accept? Type yes to continue: ").lower() not in ("y", "yes"):
+            return False
+        change_state(online_accepted=time.strftime("%Y-%m-%d"))
+    if not os.path.isfile(online_tool()):
+        if not interactive():
+            raise Problem("--online isn't set up yet.", ("local-ai setup online", "Run this in a Terminal window"))
+        if sys.version_info < (3, 12):
+            raise Problem("--online needs Python 3.12 or newer. You have %s." % platform.python_version())
+        with Loader("Installing Google's Colab tool"):
+            worked, _, details = run([python_path(), "-m", "venv", ONLINE_DIR], 300)
+            if worked:
+                worked, _, details = run([os.path.join(ONLINE_DIR, "bin", "python"), "-m", "pip", "install", "-q", ONLINE_TOOL], 900)
+        if not worked or not os.path.isfile(online_tool()):
+            shutil.rmtree(ONLINE_DIR, ignore_errors=True)
+            raise Problem("Google's Colab tool couldn't be installed.\n  Details: " + details[-300:],
+                          "Check your internet connection, then try again.")
+    with Loader("Checking your Google sign-in", quiet=True):
+        text = online("usage")[1]
+    if not signed_in(text):
+        if not interactive():
+            raise Problem("you're not signed in to Google Colab.", ("local-ai setup online", "Sign in"))
+        heading("Sign in to Google")
+        print("  1. Open the link below and choose the account that has your Colab units.")
+        print("  2. Approve, copy the code Google shows you, and paste it here.\n")
+        subprocess.call([online_tool(), "usage"])
+        text = online("usage")[1]
+        if not signed_in(text):
+            raise Problem("the sign-in didn't work.", ("local-ai setup online", "Try again"))
+    return True
+
+
+def start_card():
+    """Make sure our own graphics card is on. Returns its name."""
+    with Loader("Connecting to Google Colab", quiet=True):
+        worked, text = online("sessions")
+    card = our_card(text)
+    if card:
+        return card
+    if not signed_in(text):
+        raise Problem("you're not signed in to Google Colab.", ("local-ai setup online", "Sign in"))
+    others, details = re.findall(r"^\[.*Hardware: (?!CPU)(\S+)", text, re.M), ""
+    with Loader("Starting a graphics card", "online:card") as loader:
+        for _ in range(2):
+            for card in ONLINE_CARDS:
+                loader.text = "Starting a graphics card (%s)" % card
+                worked, details = online("new", "-s", ONLINE_NAME, "--gpu", card, timeout=300)
+                if "READY" in details or our_card(online("sessions")[1]):
+                    change_state(online_card=time.time())
+                    return card
+                if "precondition" in details:       # Google won't allow another card now
+                    break
+            if "precondition" in details:
+                break
+            time.sleep(10)
+    if others:
+        raise Problem("Google won't start another graphics card, because one (%s) is already on in your account." % others[0],
+                      "If you don't need it, open https://colab.research.google.com, choose Runtime > Manage sessions, and end it.",
+                      ("local-ai image", "Make the picture on this computer instead"))
+    raise Problem("Google has no free graphics card right now.\n  Details: " + plain(details)[-250:], "Try again in a few minutes.",
+                  ("local-ai image", "Make the picture on this computer instead"))
+
+
+def online_parts(lms):
+    """What the Colab computer has to download. Uses the same kind of text reader as this computer."""
+    ours = os.path.basename(find_reader(lms) or "")
+    reader = UNCENSORED_READER if re.search(r"uncensored|abliterated", ours, re.I) else READER
+    return [{"name": p[0], "url": p[1].replace("/main/", "/%s/" % ONLINE_VERSIONS.get(p, "main")) + p[0], "size": p[2], "sha256": p[3]}
+            for p in (ENGINES["linux-card"], DRAWER, DECODER, reader)]
+
+
+def make_picture_online(prompt, width, height, seed, path, lms, pc):
+    """Make one picture with Google Colab. Returns the seconds the drawing took."""
+    card, key = start_card(), "online:%dx%d" % (width, height)
+    question = {"prompt": prompt, "width": width, "height": height, "seed": seed, "parts": online_parts(lms),
+                "sigmas": [float(x) for x in SIGMAS.split(",")], "idle": ONLINE_IDLE * 60}
+    handle, script = tempfile.mkstemp(suffix=".py")
+    with os.fdopen(handle, "w", encoding="utf-8") as f:
+        f.write(ONLINE_WORKER + "\nimport json\nlocal_ai_worker(json.loads(%r))\n" % json.dumps(question))
+    begin, tail, stage, step = time.monotonic(), [], "", 0
+    process = subprocess.Popen([online_tool(), "exec", "-s", ONLINE_NAME, "--timeout", "300", "-f", script], stdin=subprocess.DEVNULL,
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=dict(os.environ, PYTHONUNBUFFERED="1"))
+    keep_awake(process.pid)
+    try:
+        with Loader("Connecting to the %s card" % card, quiet=terminal_works()) as loader:
+            for row in process.stdout:
+                row = row.decode("utf-8", "replace").strip()
+                if not row.startswith("LA:"):
+                    tail = tail[-5:] + [plain(row)[:200]] if row else tail
+                    continue
+                event = json.loads(row[3:])
+                new, stage = event["stage"] != stage, event["stage"]
+                if stage == "error":
+                    raise Problem("the picture couldn't be made online.\n  Details: " + plain(event["text"])[:300],
+                                  ("local-ai online stop", "Switch the card off, then try again"))
+                if stage == "download":
+                    loader.text, loader.part = "Getting the picture model ready (first picture only)", event["part"] * 0.97
+                elif stage == "load":
+                    loader.text, loader.part, loader.left, loader.guess = "Loading the picture model", None, None, None
+                    loader.begin = time.monotonic()
+                elif stage == "draw":
+                    if new:
+                        begin = loader.begin = time.monotonic()
+                        loader.part, loader.guess = None, picture_time(width, height)
+                    step = max(step, event.get("step", 0))
+                    loader.text = "Drawing, step %d of %d" % (min(step + 1, STEPS), STEPS)
+                elif stage == "finish":
+                    loader.text = "Finishing the picture"
+                if new and stage != "done" and not terminal_works():
+                    print("  %s..." % loader.text, flush=True)
+            process.wait()
+            if stage != "done":
+                raise Problem("the connection to Google Colab was lost.\n  Details: " + " | ".join(tail[-3:]),
+                              "Run the same command again.")
+            spent = time.monotonic() - begin
+            loader.text = "Downloading the picture"
+            partial = path[:-4] + ".unfinished.png"
+            text = online("download", "-s", ONLINE_NAME, "/content/local-ai/out.png", partial)[1]
+            try:
+                with open(partial, "rb") as f:
+                    good = f.read(8) == b"\x89PNG\r\n\x1a\n"
+            except OSError:
+                good = False
+            if not good:
+                if os.path.exists(partial):
+                    os.remove(partial)
+                raise Problem("the picture couldn't be downloaded.\n  Details: " + plain(text)[-250:], "Run the same command again.")
+            os.rename(partial, path)
+    finally:
+        if process.poll() is None:      # stopped with Ctrl+C
+            process.terminate()
+            process.wait()
+        process.stdout.close()
+        os.remove(script)
+        change_state(online_card=time.time())
+    remember_time(key, spent)
+    return spent
+
+
+def do_setup_online(pc, models, lms, words):
+    """Prepare --online: permission, Google's tool and sign-in."""
+    if not set_up_online():
+        return cancelled()
+    with Loader("Checking your Colab units", quiet=True):
+        text = online("usage")[1]
+    done("Online pictures are ready")
+    units = re.search(r"balance: *([\d.,]+)", text)
+    if units:
+        print("  You have %s Colab compute units left." % units.group(1))
+    steps("Next steps", [("local-ai image --online", "Make a picture with a Google graphics card")])
+
+
+def do_online_stop(pc, models, lms, words):
+    """Switch off our own graphics card, and nothing else."""
+    if not os.path.isfile(online_tool()):
+        raise Problem("--online isn't set up.", ("local-ai setup online", "Set it up"))
+    with Loader("Switching the graphics card off", quiet=True):
+        on = our_card(online("sessions")[1])
+        if on:
+            online("stop", "-s", ONLINE_NAME)
+            on = our_card(online("sessions")[1])
+            if on:
+                raise Problem("the card is still on.", "End it at https://colab.research.google.com, under Runtime > Manage sessions.")
+            text = "The Google graphics card is off"
+        else:
+            text = "No local-ai graphics card is on"
+    change_state(online_card=None)
+    done(text)
+
+
+# ---------- 9. chatting in the Terminal ----------
 
 def stream_chat(m, messages):
     """Send a chat to the model. Gives back ("thinking" or "text" or "usage", value) as it arrives."""
@@ -2739,7 +3106,7 @@ def do_run(pc, models, lms, words):
     do_chat(m, pc, lms)
 
 
-# ---------- 9. commands ----------
+# ---------- 10. commands ----------
 
 def pick_model(models, lms, pc, question="Which model?"):
     """Ask which model to use. With one model, or nobody to ask, choose the best."""
@@ -3247,6 +3614,13 @@ def do_status(pc, models, lms, words):
             line("ok", "Finished", path)
         else:       # moved, deleted or never finished
             line("off", "Picture", "not there any more, or it didn't finish. Details: " + os.path.join(DATA_DIR, "picture.log"))
+    if time.time() - (read_state().get("online_card") or 0) < 3600 and os.path.isfile(online_tool()):
+        heading("Google graphics card")
+        with Loader("Asking Google", quiet=True) if terminal_works() else contextlib.suppress():
+            worked, text = online("sessions")
+        card = our_card(text)
+        line("ok" if card else "off", "Card", "%s, on and using your Colab units. To switch it off: local-ai online stop" % card if card
+             else "off" if worked and signed_in(text) else "couldn't ask Google")
     heading("In general")
     for app, port in (("lmstudio", LMS_PORT), ("ollama", OLLAMA_PORT), ("llamacpp", LLAMA_PORT)):
         if open_to_network(port):
@@ -3330,6 +3704,7 @@ def do_guide():
     steps("I want to...", [
         ("local-ai run", "Chat in the Terminal, or make pictures"),
         ('local-ai image "a red bicycle"', "Make a picture"),
+        ('local-ai image "a red bicycle" --online', "Make it faster, with a Google graphics card"),
         ("local-ai start code", "Use my best model for writing code"),
         ('local-ai start "explain this screenshot"', "Describe the job and let it choose"),
         ("local-ai start 2 --alongside", "Run a second model at the same time"),
@@ -3496,9 +3871,9 @@ ACTIONS = {"start": do_start, "stop": do_stop, "clear-memory": do_clear_memory, 
            "disable-background": do_disable_background, "health": do_health, "status": do_status, "test": do_test,
            "open-code-status": do_open_code_status, "open-code-test": do_open_code_test, "list": do_list,
            "recommend": do_recommend, "run": do_run, "image": do_image,
-           "setup-images": do_setup_images}
+           "setup-images": do_setup_images, "setup-online": do_setup_online, "online-stop": do_online_stop}
 TAKES_WORDS = ("run", "image", "start", "stop", "llm-setup", "recommend")
-WITHOUT_MODELS = ("run", "image", "setup-images", "stop", "clear-memory", "llm-setup", "disable-background", "health", "status", "open-code-status")
+WITHOUT_MODELS = ("run", "image", "setup-images", "setup-online", "online-stop", "stop", "clear-memory", "llm-setup", "disable-background", "health", "status", "open-code-status")
 
 
 def find_command(words):
