@@ -10,15 +10,18 @@ First time only (this installs the "local-ai" command):
 After that, just type:  local-ai
 To see every command:   local-ai guide
 """
+import contextlib
 import ctypes
 import difflib
 import glob
+import hashlib
 import http.client
 import json
 import math
 import os
 import platform
 import plistlib
+import random
 import re
 import shlex
 import shutil
@@ -28,14 +31,18 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import zipfile
+import zlib
 
-VERSION = "1.1.0"
-WHATS_NEW = ["local-ai update gets the newest version", "Clearer messages that suggest what to do next",
-             "Easier to read health, status and guide"]
+VERSION = "1.2.0"
+WHATS_NEW = ["local-ai run opens a chat or the picture maker, depending on the model",
+             "local-ai image makes pictures on your own computer and shows them in the Terminal",
+             "Loaders show the time so far, and the time left when it's known"]
 REPO = "TayabGhafor/local-ai"      # where updates come from
 MARKER = "local-ai launcher"       # marks files this script created
 GB = 1e9
@@ -105,6 +112,18 @@ COMMANDS = {
              "  local-ai stop             stops the running model, or lets you choose if there are several\n"
              "  local-ai stop qwen        stop one model by name\n"
              "  local-ai stop all         stop every model"),
+    "run": ("Every day", "run [MODEL]", "Use a model here: chat, or make pictures",
+            "  local-ai run              choose a model\n"
+            "  local-ai run qwen         a model with this in its name\n"
+            "  local-ai run image        the picture maker\n"
+            "It looks at what the model does. Text models open a chat here in the Terminal. Picture models open\n"
+            "the picture maker. In a chat, type /new, /image or /exit."),
+    "image": ("Every day", "image [WORDS]", "Make a picture from a description",
+              "  local-ai image                                       answer a few questions\n"
+              '  local-ai image "a red bicycle beside a lake"         start with your description\n'
+              '  local-ai image "a fox" --type cartoon --size medium  choose the details yourself\n'
+              "It suggests a type, look, angle, light, shape and size, and you can change each one. The picture is\n"
+              "saved, shown in the Terminal and never leaves your computer. Extra options:\n" + "@PICTURE@"),
     "clear-memory": ("Every day", "clear-memory", "Stop every model and give the memory back",
                      "Unloads all models from LM Studio, Ollama and llama.cpp, and stops the model servers it can.\n"
                      "Your downloaded model files are kept."),
@@ -117,6 +136,9 @@ COMMANDS = {
     "setup": ("Set up", "setup open-code", "Connect your models to OpenCode with good settings",
               "Backs up your OpenCode settings, adds your models, turns on approval prompts if you have none,\n"
               "and starts a model. Settings you already have are kept. Run it again after adding a model."),
+    "setup-images": ("Set up", "setup images", "Download the picture model and add /image to OpenCode",
+                     "Downloads what's missing: up to 9.9 GB, or 4.9 GB if you already have the text reader in LM Studio.\n"
+                     "It carries on where it stopped if you're cut off, and checks every file."),
     "tune": ("Set up", "tune", "Reset your models in OpenCode to the recommended settings",
              "REPLACES the conversation size, abilities and answer style saved for your local models.\n"
              "A backup is made first. Run 'local-ai start' afterwards to apply it."),
@@ -142,7 +164,7 @@ COMMANDS = {
     "menu": ("Help", "menu", "Choose what to do from a numbered list", "Good if you don't want to remember commands."),
     "update": ("Help", "update", "Update local-ai to the newest version",
                "Downloads the newest version from GitHub, checks it, and installs it. Your models and settings are kept.\n"
-               "This is the only local-ai command that goes online. It never checks for updates by itself."),
+               "Only this and 'local-ai setup images' go online. It never checks for updates by itself."),
     "guide": ("Help", "guide", "Show the full guide", "For help with one command: local-ai help COMMAND"),
     "install": ("Help", "install", "Install or update the local-ai command", "Runs by itself the first time."),
     "uninstall": ("Help", "uninstall", "Remove the local-ai command",
@@ -155,13 +177,16 @@ OPTIONS = {
     "--no-start": "with setup: don't start a model",
     "--port N": "also look for a model app on this port",
     "--yes": "don't ask questions; use the recommended choice",
+    "--background": "with image: make it in the background",
 }
 # Other ways to type a command. The longest match wins.
 PHRASES = {
     "setup open-code": "setup", "open-code setup": "setup", "enable background": "enable-background",
     "disable background": "disable-background", "background enable": "enable-background",
     "background disable": "disable-background", "clear memory": "clear-memory", "llm setup": "llm-setup",
-    "setup llm": "llm-setup", "open-code test": "open-code-test", "open-code status": "open-code-status", "upgrade": "update", "stats": "status",
+    "setup llm": "llm-setup", "open-code test": "open-code-test", "open-code status": "open-code-status", "upgrade": "update", "chat": "run", "picture": "image", "images": "image",
+    "setup images": "setup-images", "setup image": "setup-images", "setup pictures": "setup-images",
+    "image setup": "setup-images", "stats": "status",
     "test open-code": "open-code-test", "check": "list", "models": "list", "use": "start",
     "--help": "guide", "-h": "guide", "--version": "version", "-v": "version", "--check": "list",
 }
@@ -187,12 +212,12 @@ COUNTS = {"ok": 0, "warn": 0, "fail": 0, "off": 0}
 FIXES = []
 
 
-def colours_work():
-    """True in a real Terminal window that can show colours."""
+def terminal_works():
+    """True in a real Terminal window that understands colours and moving text."""
     try:
-        if not sys.stdout.isatty() or os.environ.get("NO_COLOR") or os.environ.get("TERM") == "dumb":
+        if not sys.stdout.isatty() or os.environ.get("TERM") == "dumb":
             return False
-        if os.name == "nt":     # switch colours on in Windows' own Terminal
+        if os.name == "nt":     # switch this on in Windows' own Terminal
             console, mode = ctypes.windll.kernel32, ctypes.c_ulong()
             handle = console.GetStdHandle(-11)
             return bool(console.GetConsoleMode(handle, ctypes.byref(mode))
@@ -202,21 +227,140 @@ def colours_work():
         return False
 
 
+def colours_work():
+    return not os.environ.get("NO_COLOR") and terminal_works()
+
+
+def can_show(text):
+    """False in older Terminals that can't show these characters."""
+    try:
+        text.encode(getattr(sys.stdout, "encoding", None) or "ascii")
+        return True
+    except (UnicodeError, LookupError):
+        return False
+
+
 def paint(text, colour):
     return "\033[%sm%s\033[0m" % (COLOURS[colour], text) if colours_work() else text
 
 
 def mark(state):
     fancy, simple, colour = MARKS[state]
-    try:
-        fancy.encode(getattr(sys.stdout, "encoding", None) or "ascii")
-    except (UnicodeError, LookupError):
-        fancy = simple          # older Terminals can't show every character
-    return paint(fancy, colour)
+    return paint(fancy if can_show(fancy) else simple, colour)
 
 
 def heading(text):
     print("\n" + paint(text, "bold"))
+
+
+def box(title, rows):
+    """A framed title for the bigger screens."""
+    width = min(shutil.get_terminal_size((80, 24)).columns, 72) - 4
+    side, across, corners = ("\u2502", "\u2500", "\u256d\u256e\u2570\u256f") if can_show("\u256d") else ("|", "-", "++++")
+    print("\n" + corners[0] + across * (width + 2) + corners[1])
+    for i, row in enumerate([title] + rows):
+        row = row[:width]
+        print("%s %s%s %s" % (side, paint(row, "bold" if i == 0 else "grey"), " " * (width - len(row)), side))
+    print(corners[2] + across * (width + 2) + corners[3])
+
+
+def clock(seconds):
+    """Seconds as 0:07, 12:30 or 1:05:00."""
+    seconds = max(int(seconds + 0.5), 0)
+    text = "%d:%02d" % (seconds // 60 % 60, seconds % 60)
+    return "%d:%s" % (seconds // 3600, text.zfill(5)) if seconds >= 3600 else text
+
+
+def in_words(seconds):
+    seconds = max(int(seconds + 0.5), 0)
+    if seconds < 90:
+        return "%d second%s" % (seconds, "" if seconds == 1 else "s")
+    if seconds < 5400:
+        return "%d minutes" % round(seconds / 60)
+    return "%.1f hours" % (seconds / 3600)
+
+
+def usual_time(key):
+    """How long this took before, in seconds, or None."""
+    value = (read_state().get("times") or {}).get(key) if key else None
+    return value if isinstance(value, (int, float)) and value > 0 else None
+
+
+def remember_time(key, seconds):
+    old, times = usual_time(key), dict(read_state().get("times") or {})
+    times[key] = round((old + 2 * seconds) / 3 if old else seconds, 1)      # recent runs count more
+    try:
+        change_state(times=times)
+    except OSError:
+        pass        # only used for estimates
+
+
+class Loader:
+    """Shows that something is happening, the time so far, and the time left when that's known."""
+
+    def __init__(self, text, key=None, guess=None, quiet=False):
+        self.text, self.key, self.quiet = text, key, quiet
+        self.guess = guess or usual_time(key)       # expected seconds in total
+        self.part = None                            # how much is done, from 0 to 1
+        self.left = None                            # seconds left, if something better than a guess is known
+        self.finished, self.thread, self.begin = threading.Event(), None, time.monotonic()
+
+    def row(self, tick):
+        spent = time.monotonic() - self.begin
+        part, left = self.part, self.left
+        if left is None and part and part > 0.02:
+            left = spent / part - spent
+        if left is None and self.guess:
+            left = self.guess - spent
+            part = min(spent / self.guess, 0.97) if part is None else part
+        wheel = "\u280b\u2819\u2839\u2838\u283c\u2834\u2826\u2827\u2807\u280f" if can_show("\u280b\u2588\u2591") else "|/-\\"
+        pieces = [" " * 2 + wheel[tick % len(wheel)] + " " + self.text]
+        if part is not None:
+            full, empty = ("\u2588", "\u2591") if len(wheel) > 4 else ("#", ".")
+            done_part = int(min(max(part, 0), 1) * 16)
+            pieces.append("%s%s %3d%%" % (full * done_part, empty * (16 - done_part), int(part * 100)))
+        pieces.append(clock(spent) + " so far")
+        if left is not None:
+            pieces.append("about %s left, ready around %s" % (clock(left), time.strftime("%H:%M", time.localtime(
+                time.time() + left))) if left >= 1 else "almost done")
+        room, text = shutil.get_terminal_size((80, 24)).columns - 1, ""
+        for piece in pieces:        # leave out what doesn't fit
+            if text and len(text) + 2 + len(piece) > room:
+                short = piece.split(", ")[0]
+                text += "  " + short if len(text) + 2 + len(short) <= room else ""
+                break
+            text += ("  " if text else "") + piece
+        return text[:room]
+
+    def spin(self):
+        tick = 0
+        while not self.finished.wait(0.12):
+            sys.stdout.write("\r\033[K" + self.row(tick))
+            sys.stdout.flush()
+            tick += 1
+
+    def __enter__(self):
+        self.begin = time.monotonic()
+        if terminal_works():
+            sys.stdout.write("\033[?25l")       # hide the cursor
+            self.thread = threading.Thread(target=self.spin, daemon=True)
+            self.thread.start()
+        elif not self.quiet:
+            print("  %s%s..." % (self.text, " (usually about %s)" % in_words(self.guess) if self.guess else ""), flush=True)
+        return self
+
+    def __exit__(self, kind, error, trace):
+        spent = time.monotonic() - self.begin
+        if self.thread:
+            self.finished.set()
+            self.thread.join()
+            sys.stdout.write("\r\033[K\033[?25h")
+            sys.stdout.flush()
+            if kind is None and not self.quiet:
+                print("  %s %s  %s" % (mark("ok"), self.text, paint("(%s)" % in_words(spent), "grey")))
+        if kind is None and self.key and spent >= 1:
+            remember_time(self.key, spent)
+        return False
 
 
 def done(text):
@@ -225,6 +369,17 @@ def done(text):
 
 def note(text):
     print("  %s %s" % (mark("warn"), text))
+
+
+def say(text):
+    """Print a line, even while a loader is moving."""
+    print(("\r\033[K" if terminal_works() else "") + text)
+
+
+def show_problem(problem):
+    text = str(problem)
+    print("\n%s %s" % (mark("fail"), paint(text[:1].upper() + text[1:], "bold")))
+    steps("What to do", problem.tips)
 
 
 def cancelled():
@@ -499,7 +654,7 @@ def app_name(m):
 
 
 def find_models(pc, ports, quiet=False):
-    say = (lambda *a: None) if quiet else print
+    tell = (lambda *a: None) if quiet else print
     if not quiet:
         heading("Looking for models")
     models, lms = [], find_lms()
@@ -511,25 +666,25 @@ def find_models(pc, ports, quiet=False):
                 run([lms, "daemon", "up"], 90)
                 time.sleep(2)
                 found = lmstudio_models(lms)
-            say("  LM Studio:  %d found" % len(found))
+            tell("  LM Studio:  %d found" % len(found))
             models += found
         except Problem as e:
-            print("  LM Studio:  " + str(e))
+            say("  LM Studio:  " + str(e))
             lms = None
     else:
-        say("  LM Studio:  not installed, or never opened")
+        tell("  LM Studio:  not installed, or never opened")
     found = ollama_models()
     if found is not None:
-        say("  Ollama:     %d found" % len(found))
+        tell("  Ollama:     %d found" % len(found))
         models += found
     elif shutil.which("ollama"):
-        say("  Ollama:     installed but not running. Open it, then run this again to include its models")
+        tell("  Ollama:     installed but not running. Open it, then run this again to include its models")
     else:
-        say("  Ollama:     not installed")
+        tell("  Ollama:     not installed")
     models += llama_models()
     found = other_models(ports)
     for port in sorted({m["port"] for m in found}):
-        say("  Port %-6d %d found (%s?)" % (port, sum(m["port"] == port for m in found), ports[port]))
+        tell("  Port %-6d %d found (%s?)" % (port, sum(m["port"] == port for m in found), ports[port]))
     models += found
     for m in models:
         m["fits"] = not pc["limit"] or m["size"] <= pc["limit"]
@@ -546,7 +701,8 @@ def good_at(m):
 def show_models(models, active=(), best=None):
     heading("Your models")
     for i, m in enumerate(models, 1):
-        notes = ["%.1f GB" % (m["size"] / GB) if m["size"] else "size unknown", app_name(m), good_at(m)]
+        notes = ["%.1f GB" % (m["size"] / GB) if m["size"] else "size unknown", app_name(m),
+                 paint("makes pictures (use local-ai run)", "yellow") if makes_pictures(m) else good_at(m)]
         if (m["app"], m["id"]) in active:
             notes.append(paint("RUNNING", "green"))
         if m is best:
@@ -928,7 +1084,7 @@ def sync_opencode(m, lms, pc):
 def interactive():
     """True if a person is there to answer questions."""
     try:
-        return "--yes" not in OPTS and sys.stdin.isatty() and sys.stdout.isatty()
+        return "--yes" not in OPTS and "--background" not in OPTS and sys.stdin.isatty() and sys.stdout.isatty()
     except (AttributeError, ValueError):
         return False
 
@@ -1036,13 +1192,15 @@ def check_private(port, app):
 
 def start_lmstudio_server(lms):
     if not lmstudio_on():
-        print("  Starting LM Studio...", flush=True)
         command = [lms, "server", "start", "--port", str(LMS_PORT), "--bind", "127.0.0.1"]
-        details = run(command, 120)[2]
-        if not wait_for(lmstudio_on, 15):
-            run([lms, "daemon", "up"], 60)
+        with Loader("Starting LM Studio", "start:lmstudio"):
             details = run(command, 120)[2]
-            if not wait_for(lmstudio_on, 30):
+            ready = wait_for(lmstudio_on, 15)
+            if not ready:
+                run([lms, "daemon", "up"], 60)
+                details = run(command, 120)[2]
+                ready = wait_for(lmstudio_on, 30)
+            if not ready:
                 raise Problem("LM Studio didn't start.\n  Details: " + details[-300:],
                               "Open the LM Studio app, then try again.")
         if open_to_network(LMS_PORT):
@@ -1057,9 +1215,10 @@ def start_ollama_server():
         program = shutil.which("ollama")
         if not program:
             raise Problem("Ollama isn't installed.", "Get it from https://ollama.com/download")
-        print("  Starting Ollama...", flush=True)
-        spawn([program, "serve"], "ollama.log")
-        if not wait_for(lambda: get_json(server_url(OLLAMA_PORT) + "/api/tags") is not None, 40):
+        with Loader("Starting Ollama", "start:ollama"):
+            spawn([program, "serve"], "ollama.log")
+            ready = wait_for(lambda: get_json(server_url(OLLAMA_PORT) + "/api/tags") is not None, 40)
+        if not ready:
             raise Problem("Ollama didn't start.", "Open the Ollama app, then try again.")
     check_private(OLLAMA_PORT, "Ollama")
 
@@ -1075,17 +1234,18 @@ def load(m, lms, pc, context):
     sizes = sorted({min(c, m["max"]) for c in (context, CONTEXT, MIN_CONTEXT) if c <= context} or {context}, reverse=True)
     details = ""
     for size in sizes:
-        if m["app"] == "lmstudio":
-            details = run([lms, "load", m["id"], "--parallel", "1", "--identifier", m["id"], "-y", "-c", str(size)]
-                          + gpu_option(m, pc), 900)[2]
-            done = any(x["app"] == "lmstudio" and x["handle"] == m["id"] for x in running(lms))
-        elif m["app"] == "ollama":
-            reply = get_json(server_url(OLLAMA_PORT) + "/api/generate", {"model": m["id"], "keep_alive": -1}, 900)
-            done = reply is not None and "error" not in reply
-            size = next((x["context"] for x in running(None) if x["app"] == "ollama" and x["id"] == m["id"]), None) or size
-        else:
-            done, details = start_llama_server(m, pc, size)
-        if done:
+        with Loader("Loading " + m["id"], "load:%s:%s" % (m["app"], m["id"])):
+            if m["app"] == "lmstudio":
+                details = run([lms, "load", m["id"], "--parallel", "1", "--identifier", m["id"], "-y", "-c", str(size)]
+                              + gpu_option(m, pc), 900)[2]
+                loaded = any(x["app"] == "lmstudio" and x["handle"] == m["id"] for x in running(lms))
+            elif m["app"] == "ollama":
+                reply = get_json(server_url(OLLAMA_PORT) + "/api/generate", {"model": m["id"], "keep_alive": -1}, 900)
+                loaded = reply is not None and "error" not in reply
+                size = next((x["context"] for x in running(None) if x["app"] == "ollama" and x["id"] == m["id"]), None) or size
+            else:
+                loaded, details = start_llama_server(m, pc, size)
+        if loaded:
             if size < context:
                 note("There was only room for %s tokens, so keep chats short. To try for more later,\n"
                      "    close other apps, run local-ai tune, then local-ai start" % format(size, ","))
@@ -1215,8 +1375,8 @@ def start_model(m, models, lms, pc, alongside=False):
         raise Problem("local-ai runs one llama.cpp model at a time.", "Leave out --alongside to switch models instead.")
     if not alongside:
         for x in others:
-            print("  Stopping %s..." % x["id"], flush=True)
-            unload(x, lms)
+            with Loader("Stopping " + x["id"]):
+                unload(x, lms)
     if len(mine) == 1 and mine[0]["busy"] and (mine[0]["context"] or want) < min(MIN_CONTEXT, want):
         raise Problem("%s is still answering, and needs a restart to get more room." % m["id"],
                       "Wait for it to finish, then try again.")
@@ -1227,7 +1387,6 @@ def start_model(m, models, lms, pc, alongside=False):
     for x in mine:
         print("  Reloading it with more room...")
         unload(x, lms)
-    print("  Loading %s. This can take a few minutes..." % m["id"], flush=True)
     try:
         free = free_memory()
         if free and "--include-big" not in OPTS and not pc["card_limit"] and m["size"] + GB > free:
@@ -1336,7 +1495,7 @@ def inspect_file(path):
         raise Problem("this is only an add-on for another model.", "Choose the main model file instead.")
     if re.search(r"^(flux|sd[13x]|sdxl|qwen_?image|z_?image|lumina|wan|hunyuan_?video|ltxv|pixart|auraflow)", kind):
         raise Problem("this model makes pictures or video, so it can't chat or be used in OpenCode.",
-                      "Choose a chat model instead. Picture models need a different app, such as ComfyUI.")
+                      ("local-ai image", "Make pictures with local-ai's own picture model"))
     if re.search(r"bert|embed", kind):
         raise Problem("this model is for searching text, not for chatting, so it can't be used here.")
     stem = re.sub(r"(-\d{5}-of-\d{5})?\.gguf$", "", os.path.basename(parts[0]), flags=re.I)
@@ -1395,8 +1554,8 @@ def install_file(m, app, lms, pc):
             ok, _, details = run(command + ["--hard-link"], 120)        # uses no extra space
             if not ok and "exist" not in details.lower():
                 need_disk(HOME, os.path.getsize(part))
-                print("  Copying the file. This can take a few minutes...", flush=True)
-                ok, _, details = run(command + ["--copy"], 3600)
+                with Loader("Copying the file"):
+                    ok, _, details = run(command + ["--copy"], 3600)
                 if not ok:
                     raise Problem("LM Studio couldn't add the file.\n  Details: " + details[-300:])
         name, found = os.path.basename(m["parts"][0]).lower(), []
@@ -1419,12 +1578,12 @@ def install_file(m, app, lms, pc):
         lines = ["FROM " + source, "PARAMETER num_ctx %d" % best["context"]]
         lines += ["PARAMETER %s %s" % i for i in family_style(m["id"]).items()]
         name = re.sub(r"[^a-z0-9._-]+", "-", m["id"].lower()).strip("-.")[:80] or "model"
-        print("  Copying the file into Ollama. This can take a few minutes...", flush=True)
         with tempfile.TemporaryDirectory() as folder:
             recipe = os.path.join(folder, "Modelfile")
             with open(recipe, "w", encoding="utf-8") as f:
                 f.write("\n".join(lines) + "\n")
-            ok, _, details = run([shutil.which("ollama") or "ollama", "create", name, "-f", recipe], 3600)
+            with Loader("Copying the file into Ollama"):
+                ok, _, details = run([shutil.which("ollama") or "ollama", "create", name, "-f", recipe], 3600)
         if not ok:
             raise Problem("Ollama couldn't add the file.\n  Details: " + details[-300:])
         found = next((x for x in ollama_models() or [] if x["id"] in (name, name + ":latest")), None)
@@ -1580,8 +1739,12 @@ def uninstall():
     os.remove(script_path())
     if SYSTEM != "Windows":
         os.remove(launcher_path())
+    if MARKER in read_text(image_command_path()):
+        os.remove(image_command_path())
     done("Removed the local-ai command")
     print("  Your models, apps and OpenCode settings are still there.")
+    if os.path.isdir(IMAGE_DIR):
+        print("  The picture model is still there too. If you don't want it, delete this folder: " + IMAGE_DIR)
     if SYSTEM == "Windows":      # a .cmd file can't delete itself while it's running
         print("You can also delete this small file: " + launcher_path())
 
@@ -1691,7 +1854,856 @@ def autostart(pc, ports):
     sys.exit(1)
 
 
-# ---------- 7. commands ----------
+# ---------- 7. making pictures ----------
+
+IMAGE_NAME = "Qwen Image 2.1 Turbo"
+IMAGE_DIR = os.path.join(INSTALL_DIR, "images")
+FACE = "https://huggingface.co/"
+# The parts of the picture model: file, address, size and fingerprint (to spot damaged downloads).
+DRAWER = ("qwen-image-2.1-turbo-Q4_K_M.gguf", FACE + "unsloth/Qwen-Image-2.1-Turbo-GGUF/resolve/main/",
+          4199565120, "8940e8b522af886e0c0f5afddf720e82dd223cb9a43580b5f61c4d740452ac20")
+DECODER = ("qwen_image_2.1_vae_bf16.safetensors", FACE + "Comfy-Org/Qwen-Image-2.1/resolve/main/vae/",
+           675509688, "bb21f7473051e1ac368515dd3f2e15cd44d7a11748ee8823e1ddca3e4876b7c9")
+READER = ("Qwen3VL-8B-Instruct-Q4_K_M.gguf", FACE + "Qwen/Qwen3-VL-8B-Instruct-GGUF/resolve/main/",
+          5027784800, "67d1659bfe71b89d50b45a4ad1a9e5b997e5bb16ce5da66a6a6167abd569e9e2")
+PART_NAMES = {DRAWER[0]: "the picture maker", DECODER[0]: "the image decoder", READER[0]: "the text reader"}
+# The program that runs it: stable-diffusion.cpp.
+ENGINE_TAG = "master-1300-43c763e"
+ENGINE_URL = "https://github.com/leejet/stable-diffusion.cpp/releases/download/%s/" % ENGINE_TAG
+ENGINES = {
+    "linux": ("sd-master-43c763e-bin-Linux-Ubuntu-24.04-x86_64.zip", ENGINE_URL, 35524816,
+              "563bd9f8a4ee190fb132ae9b3db35e2690203b95af89be33671d952cdd7ac60e"),
+    "linux-card": ("sd-master-43c763e-bin-Linux-Ubuntu-24.04-x86_64-vulkan.zip", ENGINE_URL, 48886215,
+                   "ef01d5a1198d1a4cf838edfb9bf5eadf7d172887b363b750658b407f10f6b5c0"),
+    "macos": ("sd-master-43c763e-bin-Darwin-macOS-26.7.3-arm64.zip", ENGINE_URL, 48836939,
+              "17b1414e04cbf4de047200d71b1163440ac5cb8cb71a8537896975a23f0c680d"),
+    "windows": ("sd-master-43c763e-bin-win-cpu-x64.zip", ENGINE_URL, 20744525,
+                "ba1d9ba75db7fba989a3e30075b5e6e4dcfecf1f0317585ba68dac2cb82d050a"),
+    "windows-card": ("sd-master-43c763e-bin-win-vulkan-x64.zip", ENGINE_URL, 32961382,
+                     "cf6b9b5a947d8f718fa1a1473ebadcc82658d300082cb5eceb071ca72f06d3a5"),
+}
+STEPS = 8
+DECODE_STEPS = 1.2     # how long the last part takes, compared with one step
+SIGMAS = "1.0,0.978453,0.95418,0.926626,0.89508,0.845148,0.704534,0.414568,0.0"      # from the model's maker
+PICTURE_WORDS = re.compile(r"qwen-?image", re.I)       # a model file that belongs to a picture model
+
+# The choices on the picture screen: name -> (question, [(choice, words for the model, words that suggest it)]).
+CHOICES = {
+    "type": ("What kind of picture?", [
+        ("Photo", "A realistic photograph of", r"photo\w*|realistic|camera|portrait"),
+        ("Illustration", "A clean digital illustration of", r"illustration|storybook|fairy ?tale"),
+        ("Painting", "A detailed painting of", r"paint\w*|canvas|oil|watercolou?r|impressionist"),
+        ("Cartoon", "A colourful cartoon of", r"cartoon|comic|funny|mascot|character"),
+        ("Anime", "An anime style drawing of", r"anime|manga"),
+        ("3D render", "A polished 3D render of", r"3d|render\w*|clay|toy"),
+        ("Logo or icon", "A simple flat vector logo of", r"logo|icon|badge|emblem|symbol"),
+        ("Poster", "A designed poster showing", r"poster|flyer|cover|banner|advert\w*|sign"),
+        ("Pencil sketch", "A pencil sketch of", r"sketch|pencil|drawing|line art"),
+        ("Pixel art", "Retro pixel art of", r"pixel|8-?bit|16-?bit|retro game|sprite")]),
+    "look": ("Which look?", [
+        ("Natural", "natural colours", r"natural|real"),
+        ("Cinematic", "cinematic look, dramatic composition", r"cinematic|movie|film|epic|dramatic"),
+        ("Minimal", "minimal and uncluttered, plenty of empty space", r"minimal\w*|simple|clean|logo|icon"),
+        ("Bold colours", "bold, vivid colours", r"bold|vivid|colou?rful|bright|cartoon|poster"),
+        ("Vintage", "vintage look, faded film colours", r"vintage|retro|antique|19\d0s"),
+        ("Dreamy", "soft, dreamy atmosphere", r"dream\w*|magic\w*|fairy|fantasy"),
+        ("Dark and moody", "dark, moody atmosphere", r"dark|moody|gothic|horror|storm\w*"),
+        ("Black and white", "black and white", r"black and white|monochrome")]),
+    "angle": ("Which angle?", [
+        ("Eye level", "seen at eye level", r"eye level"),
+        ("Close-up", "close-up with fine detail", r"close-?up|macro|detail\w*|face|portrait|flower|food"),
+        ("Wide view", "wide view showing the surroundings", r"wide|landscape|mountains?|city|skyline|valley|panorama\w*|beach|lake"),
+        ("From above", "seen from above", r"above|aerial|top|drone|overhead|map"),
+        ("From below", "seen from below, looking up", r"below|low angle|tower|skyscraper|giant"),
+        ("Side view", "seen from the side", r"side|profile|car|bicycle|train"),
+        ("Flat and straight on", "flat, straight-on view", r"logo|icon|poster|pixel|flat")]),
+    "light": ("Which light?", [
+        ("Soft daylight", "soft daylight", r"day\w*|garden|park"),
+        ("Golden sunset", "warm golden sunset light", r"sunset|sunrise|golden|dusk|dawn"),
+        ("Bright sun", "bright midday sun and clear shadows", r"sunny|noon|midday|summer|desert"),
+        ("Night with neon", "night, glowing neon lights", r"neon|cyberpunk|night ?club|arcade"),
+        ("Moonlight", "night, soft moonlight", r"night|moon\w*|stars|starry"),
+        ("Studio light", "even studio lighting, plain background", r"studio|product|portrait|logo|icon"),
+        ("Misty", "misty air, soft hazy light", r"mist\w*|fog\w*|haz[ey]\w*|rain\w*"),
+        ("Candlelight", "warm candlelight", r"candle\w*|fireplace|cosy|cozy")]),
+}
+SHAPES = {"square": "Square (1:1)", "wide": "Wide (3:2)", "tall": "Tall (2:3)"}
+SIZES = {"small": (512, 640, 416), "medium": (768, 960, 640), "large": (1024, 1280, 832)}      # square, long, short side
+PICTURE_OPTIONS = {
+    "--type": "photo, illustration, painting, cartoon, logo and more", "--look": "cinematic, minimal, vintage and more",
+    "--angle": "close-up, wide, above and more", "--light": "sunset, studio, neon and more",
+    "--shape": "square, wide or tall", "--size": "small, medium or large (bigger is much slower)",
+    "--seed": "a number; the same number and words give the same picture", "--output": "where to save it, such as cat.png",
+}
+
+
+def picture_size(size, shape):
+    square, long, short = SIZES[size]
+    return {"square": (square, square), "wide": (long, short), "tall": (short, long)}[shape]
+
+
+def pick_choice(name, text):
+    """Find a choice from what was typed, such as "close" for Close-up."""
+    options, text = CHOICES[name][1], text.strip().lower()
+    if text.isdigit() and 1 <= int(text) <= len(options):
+        return options[int(text) - 1]
+    found = [o for o in options if o[0].lower().startswith(text)] or [o for o in options if text in o[0].lower()] or [
+        o for o in options if re.search(r"\b(?:%s)\b" % o[2], text)]
+    if not text or not found:
+        raise Problem("'%s' isn't one of the choices for %s." % (text, name),
+                      "Choose from: " + ", ".join(o[0].lower() for o in options))
+    return found[0]
+
+
+def suggest_choices(description):
+    """Good starting choices, based on the words in the description."""
+    chosen = {}
+    for name, (_, options) in CHOICES.items():
+        match = next((o for o in options if re.search(r"\b(?:%s)\b" % o[2], description.lower())), None)
+        chosen[name] = match or options[0]
+    if chosen["type"][0] in ("Logo or icon", "Pixel art"):
+        chosen["angle"], chosen["light"] = CHOICES["angle"][1][6], None      # light and depth don't suit these
+    return chosen
+
+
+REQUEST = re.compile(r"(?:please\s+)?(?:(?:draw|paint|sketch)(?:\s+me)?|(?:make|create|generate|design)(?:\s+me)?\s+(?:an?\s+|the\s+)?"
+                     r"(?:[\w-]+\s+)?(?:image|picture|photo|drawing|painting|logo|poster|icon)(?:\s+(?:of|showing|with|for))?)\s+", re.I)
+
+
+def full_prompt(description, chosen, words=""):
+    """Put the choices together into clear directions for the model."""
+    description = description.strip().rstrip(".")
+    kind = chosen.get("type")
+    text = "%s %s" % (kind[1], description) if kind else description
+    text += "".join(", " + chosen[name][1] for name in ("look", "angle", "light") if chosen.get(name))
+    return text + (', with the text "%s" clearly readable' % words.replace('"', "'") if words else "") + "."
+
+
+# --- the parts it needs ---
+
+def engine_program():
+    name = "sd-cli.exe" if SYSTEM == "Windows" else "sd-cli"
+    found = glob.glob(os.path.join(glob.escape(os.path.join(IMAGE_DIR, "engine-" + ENGINE_TAG)), "**", name), recursive=True)
+    return found[0] if found else None
+
+
+def part_path(part):
+    return os.path.join(IMAGE_DIR, "models", part[0])
+
+
+def have_part(part):
+    try:
+        return os.path.getsize(part_path(part)) == part[2]
+    except OSError:
+        return False
+
+
+def find_reader(lms):
+    """The file that reads descriptions. Uses one that's already in LM Studio if there is one."""
+    saved = read_state().get("reader")
+    if saved and os.path.isfile(saved):
+        return saved
+    if lms:
+        folder = os.path.join(os.path.dirname(os.path.dirname(lms)), "models")
+        setting = re.search(r'"downloadsFolder"\s*:\s*("(?:\\.|[^"\\])*")', read_text(
+            os.path.join(os.path.dirname(os.path.dirname(lms)), "settings.json")))
+        folder = json.loads(setting.group(1)) if setting else folder
+        try:
+            files = [x.get("path") or "" for x in lms_json(lms, "ls", "--llm")]
+        except Problem:
+            files = []
+        for name in files:
+            path = os.path.join(folder, *re.split(r"[\\/]", name))
+            if re.search(r"qwen-?image-?2\.1|qwen3-?vl-?8b", name, re.I) and os.path.isfile(path):
+                try:
+                    facts = read_gguf(path)
+                except (Problem, OSError):
+                    continue
+                if facts.get("general.architecture") == "qwen3vl" and facts.get("qwen3vl.embedding_length") == 4096:
+                    change_state(reader=path)
+                    return path
+    return part_path(READER) if have_part(READER) else None
+
+
+def missing_parts(lms):
+    """What still has to be downloaded."""
+    parts = [p for p in (DRAWER, DECODER) if not have_part(p)]
+    if not find_reader(lms):
+        parts.append(READER)
+    return parts
+
+
+def download(part, path):
+    """Download a file, carrying on where an earlier try stopped."""
+    name, address, size, fingerprint = part
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    partial = path + ".part"
+    have = os.path.getsize(partial) if os.path.exists(partial) else 0
+    if have > size:
+        os.remove(partial)
+        have = 0
+    with Loader("Downloading %s (%s)" % (PART_NAMES.get(name, "the picture program"), "%.1f GB" % (size / GB) if size > GB / 10
+                                         else "%d MB" % (size / 1e6))) as loader:
+        begin, first = time.time(), have
+        try:
+            if have < size:
+                request = urllib.request.Request(address + name, headers={"Range": "bytes=%d-" % have} if have else {})
+                with urllib.request.urlopen(request, timeout=60) as reply:
+                    if have and reply.status != 206:
+                        have = first = 0
+                    with open(partial, "ab" if have else "wb") as f:
+                        while True:
+                            block = reply.read(1 << 20)
+                            if not block:
+                                break
+                            f.write(block)
+                            have += len(block)
+                            loader.part = have / size
+                            loader.left = (size - have) * (time.time() - begin) / max(have - first, 1)
+        except (OSError, http.client.HTTPException) as error:
+            raise Problem("the download stopped: %s" % error, "Check your internet connection, then run this again. "
+                          "It carries on where it stopped.")
+    digest = hashlib.sha256()
+    with Loader("Checking the download", quiet=True) as loader:
+        with open(partial, "rb") as f:
+            for block in iter(lambda: f.read(1 << 22), b""):
+                digest.update(block)
+                loader.part = f.tell() / size
+    if digest.hexdigest() != fingerprint:
+        os.remove(partial)
+        raise Problem("%s was damaged while downloading, so I deleted it." % name, "Run this again to download it again.")
+    os.replace(partial, path)
+
+
+def install_engine(pc):
+    """Download the program that makes pictures, and check that it runs here."""
+    machine = platform.machine().lower()
+    kinds = {"Linux": ["linux"], "Windows": ["windows"], "macOS": ["macos"]}.get(SYSTEM, [])
+    if (SYSTEM == "macOS") != (machine in ("arm64", "aarch64")) or not kinds:
+        raise Problem("the picture program isn't available for this kind of computer (%s, %s)." % (SYSTEM, machine))
+    if pc["card_limit"]:
+        kinds.insert(0, kinds[0] + "-card")
+    details = ""
+    for kind in kinds:
+        part, folder = ENGINES[kind], os.path.join(IMAGE_DIR, "engine-" + ENGINE_TAG)
+        archive = os.path.join(IMAGE_DIR, part[0])
+        download(part, archive)
+        shutil.rmtree(folder, ignore_errors=True)
+        with zipfile.ZipFile(archive) as z:
+            z.extractall(folder)
+        os.remove(archive)
+        program = engine_program()
+        if program:
+            if SYSTEM != "Windows":
+                os.chmod(program, 0o755)
+            works, _, details = run([program, "--help"], 60)
+            if works:
+                return
+        shutil.rmtree(folder, ignore_errors=True)
+    raise Problem("the picture program doesn't run on this computer.\n  Details: " + details[-300:],
+                  "It needs a fairly recent system, such as Ubuntu 24.04, macOS 26 or Windows 11.")
+
+
+def set_up_pictures(pc, lms):
+    """Get everything needed to make pictures. Returns False if the user says no."""
+    parts, engine = missing_parts(lms), engine_program()
+    if not parts and engine:
+        return True
+    size = sum(p[2] for p in parts) + (0 if engine else 50000000)
+    heading("Making pictures needs %s" % ("a few more files" if len(parts) < 3 else "some files"))
+    for p in parts:
+        print("  %-22s %.1f GB" % (PART_NAMES[p[0]].capitalize(), p[2] / GB))
+    if not engine:
+        print("  %-22s small" % "The picture program")
+    if not interactive() and "--yes" not in OPTS:
+        raise Problem("pictures aren't set up yet.", ("local-ai setup images", "Download what's needed (%.1f GB)" % (size / GB)))
+    if interactive() and not yes("Download now (%.1f GB)? This happens only once." % (size / GB)):
+        return False
+    need_disk(INSTALL_DIR, size)
+    if not engine:
+        install_engine(pc)
+    for p in parts:
+        download(p, part_path(p))
+    return True
+
+
+# --- showing a picture in the Terminal ---
+
+def read_png(path):
+    """Read a normal PNG picture. Returns (width, height, bytes per dot, rows)."""
+    with open(path, "rb") as f:
+        data = f.read()
+    if data[:8] != b"\x89PNG\r\n\x1a\n":
+        raise ValueError("not a PNG")
+    at, packed, width, height, kind = 8, [], 0, 0, 0
+    while at + 8 <= len(data):
+        size, name = struct.unpack(">I4s", data[at:at + 8])
+        body = data[at + 8:at + 8 + size]
+        if name == b"IHDR":
+            width, height, depth, kind, _, _, laced = struct.unpack(">IIBBBBB", body)
+            if depth != 8 or kind not in (2, 6) or laced or width * height > 20000000:
+                raise ValueError("unusual PNG")
+        elif name == b"IDAT":
+            packed.append(body)
+        at += size + 12
+    dot, raw = 4 if kind == 6 else 3, zlib.decompress(b"".join(packed))
+    stride, rows, above = width * dot, [], bytearray(width * dot)
+    for y in range(height):
+        start = y * (stride + 1)
+        method, row = raw[start], bytearray(raw[start + 1:start + 1 + stride])
+        if method == 1:
+            for i in range(dot, stride):
+                row[i] = (row[i] + row[i - dot]) & 255
+        elif method == 2:
+            row = bytearray((a + b) & 255 for a, b in zip(row, above))
+        elif method == 3:
+            for i in range(stride):
+                row[i] = (row[i] + (((row[i - dot] if i >= dot else 0) + above[i]) >> 1)) & 255
+        elif method == 4:
+            for i in range(stride):
+                a, b, c = (row[i - dot], above[i], above[i - dot]) if i >= dot else (0, above[i], 0)
+                pa, pb, pc = abs(b - c), abs(a - c), abs(a + b - 2 * c)
+                row[i] = (row[i] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 255
+        rows.append(row)
+        above = row
+    return width, height, dot, rows
+
+
+def show_picture(path):
+    """Draw the picture in the Terminal with coloured blocks. Returns False if this Terminal can't."""
+    if not colours_work() or not can_show("\u2580"):
+        return False
+    try:
+        width, height, dot, rows = read_png(path)
+    except (OSError, ValueError, IndexError, struct.error, zlib.error):
+        return False
+    window = shutil.get_terminal_size((80, 24))
+    across = min(window.columns - 4, 100, int((max(window.lines, 24) - 4) * 2 * width / height))
+    down = max(int(across * height / width / 2), 1) * 2         # two dots in every character
+    full = os.environ.get("COLORTERM") in ("truecolor", "24bit") or os.name == "nt"
+
+    def colour(x, y):
+        """The average colour of one block."""
+        x1, x2 = x * width // across, max((x + 1) * width // across, x * width // across + 1)
+        y1, y2 = y * height // down, max((y + 1) * height // down, y * height // down + 1)
+        dots = [(row[i * dot], row[i * dot + 1], row[i * dot + 2]) for row in rows[y1:y2:max((y2 - y1) // 4, 1)]
+                for i in range(x1, x2, max((x2 - x1) // 4, 1))]
+        r, g, b = (sum(c) // len(dots) for c in zip(*dots))
+        return "2;%d;%d;%d" % (r, g, b) if full else "5;%d" % (16 + 36 * (r * 5 // 255) + 6 * (g * 5 // 255) + b * 5 // 255)
+    print()
+    for y in range(0, down, 2):
+        print("  " + "".join("\033[38;%s;48;%sm\u2580" % (colour(x, y), colour(x, y + 1)) for x in range(across)) + "\033[0m")
+    return True
+
+
+def open_file(path):
+    """Open a file in the computer's normal viewer."""
+    try:
+        if SYSTEM == "Windows":
+            os.startfile(path)
+        else:
+            subprocess.Popen(["open" if SYSTEM == "macOS" else "xdg-open", path], stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        return True
+    except OSError:
+        return False
+
+
+# --- making one ---
+
+def picture_path(description, wanted=None):
+    """Where to save a picture, without ever replacing a file."""
+    if wanted:
+        path = clean_path(wanted)
+        path += "" if path.lower().endswith(".png") else ".png"
+        if os.path.exists(path):
+            raise Problem("there's already a file at: " + path, "Choose another name with --output")
+    else:
+        folder = os.getcwd()
+        if interactive():
+            pictures = os.path.join(HOME, "Pictures")
+            folder = os.path.join(pictures if os.path.isdir(pictures) else HOME, "local-ai")
+        name = re.sub(r"[^a-z0-9]+", "-", description.lower()).strip("-")[:40].strip("-") or "picture"
+        path = base = os.path.join(folder, "%s-%s" % (name, time.strftime("%Y%m%d-%H%M%S")))
+        number = 1
+        while os.path.exists(path + ".png"):
+            number += 1
+            path = "%s-%d" % (base, number)
+        path += ".png"
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    return path
+
+
+def picture_time(width, height):
+    """Expected seconds for this size, from earlier pictures on this computer, or None."""
+    exact = usual_time("picture:%dx%d" % (width, height))
+    if exact:
+        return exact
+    best = None
+    for key, seconds in (read_state().get("times") or {}).items():
+        m = re.match(r"picture:(\d+)x(\d+)$", key)
+        if m:       # bigger pictures take a little longer than their size suggests
+            ratio = width * height / (int(m.group(1)) * int(m.group(2)))
+            if best is None or abs(math.log(ratio)) < best[0]:
+                best = (abs(math.log(ratio)), seconds * ratio ** 1.1)
+    return best[1] if best else None
+
+
+def image_command_path():
+    return os.path.join(CONFIG_DIR, "commands", "image.md")
+
+
+def picture_running():
+    """The picture being made in the background, or None."""
+    job = read_state().get("picture")
+    if not job or os.path.exists(job["path"]):
+        return None
+    if time.time() - job["began"] > 6 * 3600 or "What to do" in read_text(os.path.join(DATA_DIR, "picture.log")):
+        return None
+    if os.name != "nt":
+        try:
+            os.kill(job["pid"], 0)
+        except OSError:
+            return None
+    return job
+
+
+def picture_memory(width, height):
+    """Free memory needed. Measured: 4.6 GB for 512x512 and 9.5 GB for 1024x1024, plus some to spare."""
+    return (max(4.6, 9.5 * width * height / 1024 ** 2) + 1.4) * GB
+
+
+def room_for_picture(lms, pc, width, height):
+    """Make sure there's enough memory, offering to stop chat models."""
+    free, need = free_memory(), picture_memory(width, height)
+    if not free or free > need or "--include-big" in OPTS:
+        return
+    active = running(lms)
+    short = "a picture of this size needs about %.0f GB of memory, but only %.0f GB is free." % (need / GB, free / GB)
+    if active and interactive() and not any(x["busy"] for x in active):
+        note(short[0].upper() + short[1:])
+        if yes("Stop %s while it works?" % ", ".join(x["id"] for x in active)):
+            stop_items(active, lms)
+            free = free_memory()
+            if free > need:
+                return
+    raise Problem(short, *([TIP_STOP] if active else []), TIP_CLOSE, *(
+        [("--size small", "Add this to make a smaller picture")] if width * height > 300000 else []))
+
+
+def keep_awake(pid):
+    """Stop the computer from going to sleep by itself while this program runs. Closing the lid still works."""
+    if SYSTEM == "Windows":
+        try:
+            ctypes.windll.kernel32.SetThreadExecutionState(0x80000001)      # ends when local-ai does
+        except (AttributeError, OSError):
+            pass
+        return
+    wait = ["sh", "-c", 'while kill -0 "$0" 2>/dev/null; do sleep 5; done', str(pid)]
+    for command in (["caffeinate", "-i", "-w", str(pid)],
+                    ["gnome-session-inhibit", "--inhibit", "suspend", "--reason", "Making a picture"] + wait,
+                    ["systemd-inhibit", "--what=idle", "--why=Making a picture"] + wait):
+        if shutil.which(command[0]):
+            try:
+                subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL, start_new_session=True)
+            except OSError:
+                continue
+            return
+
+
+def make_picture(prompt, width, height, seed, path, lms, pc):
+    """Make one picture, showing each stage. Returns the seconds it took."""
+    program, key = engine_program(), "picture:%dx%d" % (width, height)
+    partial = path[:-4] + ".unfinished.png"
+    command = [program, "--diffusion-model", part_path(DRAWER), "--vae", part_path(DECODER), "--llm", find_reader(lms),
+               "-p", prompt, "--steps", str(STEPS), "--cfg-scale", "1.0", "--sampling-method", "euler", "--sigmas", SIGMAS,
+               "-W", str(width), "-H", str(height), "-s", str(seed), "--diffusion-fa", "--mmap", "-o", partial]
+    extra = {"creationflags": 0x08000000} if os.name == "nt" else {}
+    whole, begin, tail, drawing, step = picture_time(width, height), time.monotonic(), [], None, 0
+    process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **extra)
+    keep_awake(process.pid)
+    try:
+        with Loader("Reading your description" if terminal_works() else "Making the picture", guess=whole, quiet=terminal_works()) as loader:
+            waiting = b""
+            while True:
+                block = os.read(process.stdout.fileno(), 4096)
+                if not block:
+                    break
+                *lines, waiting = re.split(rb"[\r\n]", waiting + block)
+                for row in lines + [waiting]:       # steps are written without an ending
+                    row = row.decode("utf-8", "replace")
+                    if row.strip() and not re.match(r"\s*\|", row):      # leave out progress bars
+                        tail = tail[-8:] + [plain(re.sub(r"\x1b\[[\d;]*\w| --- \S+$", "", row)).strip()[:200]]
+                    now, m = time.monotonic(), re.search(r"\| *(\d+)/%d - +[\d.]+ *(?:s/it|it/s)" % STEPS, row)
+                    if "sampling started" in row:
+                        drawing, loader.text = now, "Drawing, step 1 of %d" % STEPS
+                    elif m and drawing and int(m.group(1)) > step:
+                        step = int(m.group(1))
+                        each = (now - drawing) / step
+                        # The last part, turning it into a picture, takes about as long as one step.
+                        loader.guess = (now - begin) + each * (STEPS - step + DECODE_STEPS)
+                        loader.text = ("Drawing, step %d of %d" % (step + 1, STEPS) if step < STEPS else "Finishing the picture")
+                        if not terminal_works():
+                            print("  Step %d of %d done, about %s left" % (step, STEPS, in_words(
+                                each * (STEPS - step + DECODE_STEPS))), flush=True)
+            process.wait()
+            if process.returncode or not os.path.isfile(partial):
+                raise Problem("the picture couldn't be made.\n  Details: " + " | ".join(tail[-3:]), TIP_CLOSE,
+                              ("local-ai image --size small", "Try a smaller picture"))
+    finally:
+        if process.poll() is None:      # stopped with Ctrl+C
+            process.kill()
+            process.wait()
+        process.stdout.close()
+        if process.returncode and os.path.exists(partial):
+            os.remove(partial)
+    os.rename(partial, path)
+    spent = time.monotonic() - begin
+    remember_time(key, spent)
+    return spent
+
+
+def picture_in_background(words, path, width, height):
+    """Start making a picture and return straight away. For OpenCode, which stops slow commands."""
+    if picture_running():
+        raise Problem("a picture is already being made.", TIP_STATUS)
+    command = [python_path(windowless=True), "-I", os.path.realpath(__file__), "image", words, "--yes", "--output", path]
+    for name in ("--type", "--look", "--angle", "--light", "--shape", "--size", "--seed"):
+        if name in OPTS:
+            command += [name, str(OPTS[name])]
+    pid, guess = spawn(command, "picture.log"), picture_time(width, height)
+    change_state(picture={"pid": pid, "path": path, "began": time.time(), "guess": guess})
+    done("Your picture is being made in the background")
+    print("  It will be saved here: " + path)
+    print("  It should take about %s and be ready around %s." % (in_words(guess), time.strftime(
+        "%H:%M", time.localtime(time.time() + guess))) if guess else "  The first picture can take 10 minutes or more.")
+    steps("Next steps", [("local-ai status", "See how far it is")])
+
+
+def picture_menu(description, before=None):
+    """The picture screen. Returns (description, choices, text in the picture, shape, size) or None.
+    before: the choices from last time, to change something."""
+    chosen, words = suggest_choices(description), ""
+    for name in CHOICES:
+        if "--" + name in OPTS:
+            chosen[name] = pick_choice(name, OPTS["--" + name])
+    shape = OPTS.get("--shape") or ("wide" if chosen["angle"] and chosen["angle"][0] == "Wide view" else
+                                    "tall" if chosen["type"] and chosen["type"][0] == "Poster" else "square")
+    size, names = OPTS.get("--size") or "small", list(CHOICES)
+    if before:
+        chosen, words, shape, size = before
+    while True:
+        width, height = picture_size(size, shape)
+        guess = picture_time(width, height)
+        heading("Your picture")
+        print('  "%s"\n' % description)
+        rows = [(n.capitalize(), chosen[n][0] if chosen[n] else "Let the model decide") for n in names]
+        rows += [("Shape", SHAPES[shape]), ("Size", "%s, %d x %d dots%s" % (
+            size.capitalize(), width, height, ", about " + in_words(guess) if guess else "")),
+            ("Text in it", '"%s"' % words if words else "None")]
+        for i, (name, value) in enumerate(rows, 1):
+            print("  %s  %-11s %s" % (paint(str(i), "blue"), name, value))
+        print("\n  %s make it   %s change a line   %s new description   %s cancel" % tuple(
+            paint(k, "blue") for k in ("Enter", "1-%d" % len(rows), "d", "q")))
+        answer = input("> ").strip().lower()
+        if not answer:
+            return description, chosen, words, shape, size
+        if answer == "q":
+            return None
+        if answer == "d":
+            description = input("Describe the picture: ").strip() or description
+            for name, value in suggest_choices(description).items():
+                chosen[name] = value
+        elif answer.isdigit() and 1 <= int(answer) <= len(rows):
+            number = int(answer)
+            if number <= len(names):
+                name = names[number - 1]
+                question, options = CHOICES[name]
+                heading(question)
+                for i, option in enumerate(options, 1):
+                    print("  %2d. %-20s %s" % (i, option[0], paint(option[1], "grey")))
+                print("   0. Let the model decide")
+                reply = input("> ").strip()
+                if reply:
+                    try:
+                        chosen[name] = None if reply == "0" else pick_choice(name, reply)
+                    except Problem as problem:
+                        note(str(problem))
+            elif number == len(names) + 3:
+                words = input("Words to show in the picture (Enter for none): ").strip()
+            else:
+                options = SHAPES if number == len(names) + 1 else SIZES
+                heading("Which shape?" if options is SHAPES else "Which size?")
+                for i, key in enumerate(options, 1):
+                    if options is SHAPES:
+                        print("  %d. %s" % (i, SHAPES[key]))
+                    else:
+                        w, h = picture_size(key, shape)
+                        guess = picture_time(w, h)
+                        print("  %d. %-7s %d x %d dots%s" % (i, key.capitalize(), w, h, ", about " + in_words(guess) if guess else ""))
+                reply = input("> ").strip()
+                if reply.isdigit() and 1 <= int(reply) <= len(options):
+                    key = list(options)[int(reply) - 1]
+                    shape, size = (key, size) if options is SHAPES else (shape, key)
+        else:
+            note("Press Enter, or type one of the numbers or letters shown.")
+
+
+def do_image(pc, models, lms, words):
+    """Make a picture from a description."""
+    for name, choices in (("--shape", SHAPES), ("--size", SIZES)):
+        if name in OPTS and OPTS[name].lower() not in choices:
+            raise Problem("%s must be one of: %s" % (name, ", ".join(choices)))
+        if name in OPTS:
+            OPTS[name] = OPTS[name].lower()
+    if "--seed" in OPTS and not str(OPTS["--seed"]).isdigit():
+        raise Problem("--seed needs a whole number, such as --seed 42")
+    if not interactive() and not words:
+        raise Problem("say what the picture should show.", ('local-ai image "a red bicycle beside a lake"', "Use your own words"))
+    if not set_up_pictures(pc, lms):
+        return cancelled()
+    if interactive():
+        box("LOCAL AI PICTURE MAKER", [IMAGE_NAME + ", running on this computer"])
+        if not words:
+            print("\nDescribe your picture. Say who or what, where, and what is happening.")
+            print(paint("For example: an old lighthouse on a cliff, waves crashing below, seagulls in the sky", "grey"))
+            words = input("> ").strip()
+            if not words:
+                return cancelled()
+    description, again, before = words, None, None
+    while True:
+        if interactive() and not again:
+            answer = picture_menu(description, before)
+            if not answer:
+                return cancelled()
+            description, chosen, text, shape, size = answer
+        elif not again:
+            chosen = {n: pick_choice(n, OPTS["--" + n]) for n in CHOICES if "--" + n in OPTS}
+            text, shape, size = "", OPTS.get("--shape", "square"), OPTS.get("--size", "small")
+        prompt, (width, height) = full_prompt(description, chosen, text), picture_size(size, shape)
+        room_for_picture(lms, pc, width, height)
+        path = picture_path(description, None if again else OPTS.get("--output"))
+        if "--background" in OPTS:
+            return picture_in_background(description, path, width, height)
+        seed = int(OPTS["--seed"]) if "--seed" in OPTS and not again else random.randrange(1, 10 ** 6)
+        heading("Making your picture")
+        print("  Started at %s. Press Ctrl+C to stop." % time.strftime("%H:%M"))
+        print("  Keep the lid open: if the computer sleeps, the drawing pauses until it wakes.")
+        if not picture_time(width, height):
+            print("  Without a graphics card, a small picture can take 10 minutes or more. The time left appears after step 1.")
+        spent = make_picture(prompt, width, height, seed, path, lms, pc)
+        if interactive():
+            show_picture(path)
+        done("Your picture is ready")
+        for name, value in (("Saved as", path), ("Time taken", in_words(spent)), ("Size", "%d x %d dots" % (width, height)),
+                            ("Directions", prompt), ("Seed", str(seed))):
+            print("  %-12s %s" % (name, value))
+        if not interactive():
+            return
+        while True:
+            print("\n  %s open it   %s make another like it   %s change something   %s new picture   %s finish" % tuple(
+                paint(k, "blue") for k in ("o", "a", "c", "n", "Enter")))
+            again = input("> ").strip().lower()
+            if again != "o":
+                break
+            if not open_file(path):
+                note("I couldn't open it. You can find it here: " + path)
+        if again == "n":
+            description = input("Describe the picture: ").strip()
+            if not description:
+                return
+        if again not in ("a", "c", "n"):
+            return
+        before = (dict(chosen), text, shape, size) if again == "c" else None
+        again = again if again == "a" else None
+        OPTS.pop("--output", None)
+
+
+def do_setup_images(pc, models, lms, words):
+    """Download the picture model, and add an /image command to OpenCode."""
+    OPTS.setdefault("--yes", True) if not interactive() else None
+    if not set_up_pictures(pc, lms):
+        return cancelled()
+    done("The picture maker is ready")
+    if os.path.isdir(CONFIG_DIR):
+        path = image_command_path()
+        old = read_text(path)
+        if old and MARKER not in old:
+            note("You already have your own /image command in OpenCode, so I left it alone.")
+        else:
+            if old != OPENCODE_COMMAND:
+                write_file(path, OPENCODE_COMMAND)
+            print("  Added to OpenCode as: /image your description")
+    steps("Next steps", [("local-ai image", "Make your first picture")])
+
+
+OPENCODE_COMMAND = """---
+description: Make a picture on this computer with local-ai
+---
+<!-- made by local-ai launcher -->
+Use the shell tool once to run this command, with the description below as one safely quoted argument:
+
+local-ai image --background "DESCRIPTION"
+
+Description: $ARGUMENTS
+
+Don't change the description. Don't read, open or wait for the picture. Then tell me only where it will be saved and
+when it should be ready, using the command's own output.
+"""
+
+
+# ---------- 8. chatting in the Terminal ----------
+
+def stream_chat(m, messages):
+    """Send a chat to the model. Gives back ("thinking" or "text" or "usage", value) as it arrives."""
+    style = {k: v for k, v in family_style(m["id"]).items() if m["app"] == "lmstudio" or k in ("temperature", "top_p")}
+    body = dict(style, model=m["id"], messages=messages, stream=True, stream_options={"include_usage": True})
+    request = urllib.request.Request(server_url(m["port"]) + "/v1/chat/completions", json.dumps(body).encode(),
+                                     {"Content-Type": "application/json"})
+    inside = False
+    try:
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=1800) as reply:
+            for row in reply:
+                row = row.decode("utf-8", "replace").strip()
+                if not row.startswith("data:") or row == "data: [DONE]":
+                    continue
+                event = json.loads(row[5:])
+                if event.get("error"):
+                    raise Problem("the model stopped: %s" % str(event["error"])[:300], TIP_HEALTH)
+                if event.get("usage"):
+                    yield "usage", event["usage"]
+                for choice in event.get("choices") or []:
+                    delta = choice.get("delta") or {}
+                    if delta.get("reasoning_content") or delta.get("reasoning"):
+                        yield "thinking", ""
+                    text = delta.get("content") or ""
+                    if "<think>" in text:
+                        inside, text = True, text.split("<think>")[0]
+                    if inside and "</think>" in text:
+                        inside, text = False, text.split("</think>", 1)[1].lstrip()
+                    if text:
+                        yield ("thinking", "") if inside else ("text", text)
+    except (OSError, ValueError, http.client.HTTPException) as error:
+        raise Problem("the model stopped answering.\n  Details: %s" % error, TIP_STATUS, TIP_HEALTH)
+
+
+def plain(text):
+    """Remove hidden control codes, which could change how the Terminal behaves."""
+    return "".join(c for c in text if c in "\n\t" or (c.isprintable()))
+
+
+def do_chat(m, pc, lms):
+    box("LOCAL AI CHAT", [m["id"] + ", running on this computer", "/new  start again    /image  make a picture    /exit  finish"])
+    try:
+        import readline     # noqa: F401  (arrow keys and history, where available)
+    except ImportError:
+        pass
+    messages, room = [], (m.get("context") or CONTEXT) * 2      # letters, leaving space for the answer
+    while True:
+        try:
+            typed = input("\nYou: ").strip()
+        except EOFError:
+            typed = "/exit"
+        if not typed:
+            continue
+        if typed.lower() in ("/exit", "/quit", "/bye"):
+            steps("Chat finished", [TIP_STOP, ("local-ai run", "Chat again")])
+            return
+        if typed.lower() == "/new":
+            messages = []
+            print("Started a new chat.")
+            continue
+        if typed.lower().split()[0] == "/image":
+            try:
+                do_image(pc, [], lms, typed[6:].strip())
+                if (m["app"], m["id"]) not in running_pairs(lms):       # stopped to make room for the picture
+                    m = start_model(m, [m], lms, pc)
+            except Problem as problem:
+                show_problem(problem)
+            continue
+        if typed.startswith("/"):
+            note("Commands: /new, /image, /exit")
+            continue
+        messages.append({"role": "user", "content": typed})
+        while len(messages) > 1 and sum(len(x["content"]) for x in messages) > room:
+            messages = messages[2:]     # forget the oldest question and answer
+        begin, first, answer, count, loader = time.time(), None, "", None, Loader("Thinking", quiet=True)
+        loader.__enter__()
+        try:
+            for kind, value in stream_chat(m, messages):
+                if kind == "usage":
+                    count = value.get("completion_tokens")
+                else:
+                    first = first or time.time()        # when the first word or thought arrived
+                if kind == "text":
+                    if loader:
+                        loader.__exit__(None, None, None)
+                        loader = None
+                        print("\n" + paint("AI: ", "green"), end="")
+                    answer += value
+                    print(plain(value), end="", flush=True)
+        except KeyboardInterrupt:
+            answer += "" if answer else "(stopped)"
+            print("\n(stopped)", end="")
+        except Problem as problem:
+            messages.pop()
+            if loader:
+                loader.__exit__(Problem, None, None)
+                loader = None
+            show_problem(problem)
+            continue
+        finally:
+            if loader:
+                loader.__exit__(None, None, None)
+        spent = time.time() - begin
+        messages.append({"role": "assistant", "content": answer or "(no answer)"})
+        print("\n" + paint("%s%s, %s" % (in_words(spent), ", %.0f tokens per second" % (count / max(time.time() - first, 0.1)) if count and first else "",
+                                         time.strftime("%H:%M")), "grey"))
+
+
+def makes_pictures(m):
+    return bool(PICTURE_WORDS.search(m["id"]))
+
+
+def do_run(pc, models, lms, words):
+    """Use a model here in the Terminal: a chat for text models, the picture screen for picture models."""
+    if not interactive():
+        raise Problem("local-ai run needs someone at the keyboard.", TIP_START,
+                      ('local-ai image "a red bicycle"', "Make a picture without questions"))
+    ready = [m for m in models if (m["app"], m["id"]) in running_pairs(lms)]
+    drawing = REQUEST.match(words + " ")
+    if words.lower() in ("image", "picture", "pictures", IMAGE_NAME.lower()) or drawing:
+        return do_image(pc, models, lms, words[drawing.end():].strip() if drawing else "")
+    if words:
+        m, job = choose(models, words, pc)
+    else:
+        extra = not any(makes_pictures(m) for m in models)
+        heading("Which model do you want to use?")
+        for i, m in enumerate(models, 1):
+            kind = paint("makes pictures", "yellow") if makes_pictures(m) else paint("answers in text", "blue")
+            print("  %d. %s\n       %s, %.1f GB%s%s" % (i, m["id"], kind, m["size"] / GB,
+                                                      ", " + paint("RUNNING", "green") if m in ready else "",
+                                                      "" if m["fits"] else ", " + paint("TOO BIG for this computer", "red")))
+        if extra:
+            print("  %d. %s\n       %s%s" % (len(models) + 1, IMAGE_NAME, paint("makes pictures", "yellow"),
+                                           "" if engine_program() else ", needs a download first"))
+        answer = input("\nType a number or a name (Enter to cancel): ").strip()
+        if not answer:
+            return cancelled()
+        if extra and answer == str(len(models) + 1):
+            return do_image(pc, models, lms, "")
+        m, job = choose(models, answer, pc)
+    if makes_pictures(m):
+        print("\n%s is part of a picture model, so I'm opening the picture maker." % m["id"])
+        return do_image(pc, models, lms, "")
+    heading("Starting")
+    m = start_model(m, models, lms, pc)
+    sync_opencode(m, lms, pc)
+    do_chat(m, pc, lms)
+
+
+# ---------- 9. commands ----------
 
 def pick_model(models, lms, pc, question="Which model?"):
     """Ask which model to use. With one model, or nobody to ask, choose the best."""
@@ -1745,8 +2757,9 @@ def stop_items(items, lms):
     for x in items:
         if x["busy"]:
             print("  Note: %s was still answering. Its answer is cut off." % x["id"])
-        unload(x, lms)
-        print("  Stopped " + x["id"])
+        with Loader("Stopping " + x["id"], quiet=True):
+            unload(x, lms)
+        print("  %s Stopped %s" % (mark("ok"), x["id"]))
     left = [x for x in running(lms) if (x["app"], x["handle"]) in [(i["app"], i["handle"]) for i in items]]
     if left:
         raise Problem("still running: %s" % ", ".join(x["id"] for x in left), "Wait a moment, then try again.", TIP_STATUS)
@@ -1848,7 +2861,7 @@ def do_llm_setup(pc, models, lms, words):
     m["fits"] = not pc["limit"] or m["size"] <= pc["limit"]
     print("  %s (%.1f GB, %s)" % (m["id"], m["size"] / GB, good_at(m)))
     if re.search(r"qwen-?image|flux|stable-?diffusion|sdxl|z-?image", m["id"].lower()):
-        note("This name belongs to a model that makes pictures. Here it can only answer in text.")
+        note("This file is one part of a picture model. To make pictures with it, use: local-ai image")
     if not m["fits"] and "--include-big" not in OPTS:
         raise Problem("this model is too big. This computer can run up to about %.0f GB." % (pc["limit"] / GB),
                       "Download a smaller version of it, such as Q4.", "To try anyway, add --include-big")
@@ -1962,12 +2975,12 @@ def current_model(models, lms):
 def do_test(pc, models, lms, words):
     m = current_model(models, lms)
     heading("Testing " + m["id"])
-    print("  This can take a few minutes...", flush=True)
 
     def chat(text, **more):
-        begin = time.time()
-        reply = get_json(server_url(m["port"]) + "/v1/chat/completions", dict(
-            {"model": m["id"], "messages": [{"role": "user", "content": text}], "max_tokens": 1500}, **more), 900)
+        begin, what = time.time(), "Checking its tools" if more else "Asking it a question"
+        with Loader(what, "test:%s:%s" % (m["id"], "tools" if more else "answer"), quiet=terminal_works()):
+            reply = get_json(server_url(m["port"]) + "/v1/chat/completions", dict(
+                {"model": m["id"], "messages": [{"role": "user", "content": text}], "max_tokens": 1500}, **more), 900)
         try:
             return reply["choices"][0]["message"], reply.get("usage") or {}, time.time() - begin
         except (KeyError, IndexError, TypeError):
@@ -2016,7 +3029,7 @@ def suggestions(models, active, pc=None):
     here = [m for m in models if (m["app"], m["id"]) in [(x["app"], x["id"]) for x in active]]
     if here and not in_opencode(here[0]):
         return [TIP_TEST, TIP_SETUP]
-    rows = [("local-ai stop", "Stop the model when you finish")]
+    rows = [("local-ai run", "Chat with it here in the Terminal"), ("local-ai stop", "Stop the model when you finish")]
     if not background_on():
         rows.append(("local-ai enable background", "Start it automatically when you log in"))
     return rows
@@ -2138,6 +3151,19 @@ def do_health(pc, models, lms, words):
     check_apps(models, lms)
     check_models(models, lms, active)
     check_opencode(models, active)
+    heading("Pictures")
+    job, needs = picture_running(), missing_parts(lms)
+    if engine_program() and not needs:
+        line("ok", "Picture maker", IMAGE_NAME + " is ready")
+        added = MARKER in read_text(image_command_path())
+        line("ok" if added else "off", "In OpenCode", "type /image and a description" if added
+             else "not added. To add it: local-ai setup images")
+    elif engine_program() or have_part(DRAWER):
+        line("warn", "Picture maker", "some files are missing", "local-ai setup images")
+    else:
+        line("off", "Picture maker", "not set up. To set it up: local-ai setup images")
+    if job:
+        line("ok", "Working on", os.path.basename(job["path"]))
     heading("The local-ai command")
     line("ok" if is_installed() else "warn", "Command", "installed, version " + VERSION if is_installed() else "not installed",
          None if is_installed() else "local-ai install")
@@ -2168,6 +3194,23 @@ def do_status(pc, models, lms, words):
         heading("Models")
         line("off", "Running", "no model is running")
         line("ok" if models else "off", "Installed", str(len(models)) if models else "none yet")
+    job = picture_running()
+    if job:
+        spent = time.time() - job["began"]
+        heading("Picture being made")
+        line("ok", "Time so far", in_words(spent))
+        if job.get("guess"):
+            left = job["guess"] - spent
+            line("ok", "Time left", "about %s, ready around %s" % (in_words(left), time.strftime(
+                "%H:%M", time.localtime(time.time() + left))) if left > 0 else "almost done")
+        line("ok", "Saving to", job["path"])
+    elif read_state().get("picture"):
+        path = read_state()["picture"]["path"]
+        heading("Last background picture")
+        if os.path.exists(path):
+            line("ok", "Finished", path)
+        else:       # moved, deleted or never finished
+            line("off", "Picture", "not there any more, or it didn't finish. Details: " + os.path.join(DATA_DIR, "picture.log"))
     heading("In general")
     for app, port in (("lmstudio", LMS_PORT), ("ollama", OLLAMA_PORT), ("llamacpp", LLAMA_PORT)):
         if open_to_network(port):
@@ -2199,11 +3242,12 @@ def do_open_code_test(pc, models, lms, words):
     with tempfile.TemporaryDirectory() as folder:
         extra = {"creationflags": 0x08000000} if SYSTEM == "Windows" else {}
         try:
-            r = subprocess.run([program, "--standalone", "run", "--archived", "--format", "json", "--title", "local-ai test",
-                                "--model", "%s/%s" % (m["app"], m["id"]),
-                                "Reply with only this word and nothing else: " + word], cwd=folder, timeout=2400,
-                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                               encoding="utf-8", errors="replace", **extra)
+            with Loader("Waiting for the answer", "opencode:" + m["id"]):
+                r = subprocess.run([program, "--standalone", "run", "--archived", "--format", "json", "--title", "local-ai test",
+                                    "--model", "%s/%s" % (m["app"], m["id"]),
+                                    "Reply with only this word and nothing else: " + word], cwd=folder, timeout=2400,
+                                   stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                   encoding="utf-8", errors="replace", **extra)
         except subprocess.TimeoutExpired:
             raise Problem("there was no answer after 40 minutes.", "Try a smaller model.", TIP_TEST)
     answer = opencode_answer(r.stdout)
@@ -2248,13 +3292,15 @@ def do_guide():
     print("\n  After that, just type local-ai. It starts your last model and shows a menu.")
     show_commands()
     steps("I want to...", [
+        ("local-ai run", "Chat in the Terminal, or make pictures"),
+        ('local-ai image "a red bicycle"', "Make a picture"),
         ("local-ai start code", "Use my best model for writing code"),
         ('local-ai start "explain this screenshot"', "Describe the job and let it choose"),
         ("local-ai start 2 --alongside", "Run a second model at the same time"),
         ('local-ai llm-setup "/path/to/model.gguf"', "Install one exact file"),
         ("local-ai stop all", "Stop everything")])
     steps("Jobs for start and recommend", [(name, meaning) for name, (meaning, _) in JOBS.items()])
-    steps("Options", list(OPTIONS.items()))
+    steps("Options", list(OPTIONS.items()) + [(k, "with image: " + v) for k, v in PICTURE_OPTIONS.items()])
     steps("If something goes wrong", [
         ("local-ai health", "Shows what's wrong and how to fix it"),
         ("local-ai start", "Reloads a model that has too little room"),
@@ -2275,6 +3321,7 @@ def do_guide():
 
 def do_help(command):
     title, usage, meaning, more = COMMANDS[command]
+    more = more.replace("@PICTURE@", "\n".join("  %-10s %s" % i for i in PICTURE_OPTIONS.items()))
     print("%s\n%s" % (paint("local-ai " + usage, "bold"), meaning))
     print("\n" + more)
     steps("Related commands", [("local-ai " + u.split(" [")[0], text) for name, (group, u, text, _) in COMMANDS.items()
@@ -2310,8 +3357,8 @@ def version_number(text):
 def update():
     if not is_installed():
         raise Problem("the local-ai command isn't installed yet.", "To install it, run setup-local-ai.py")
-    print("Checking for a newer version...", flush=True)
-    text = download_newest()
+    with Loader("Checking for a newer version", quiet=terminal_works()):
+        text = download_newest()
     newest, mine = version_number(text), version_number('VERSION = "%s"' % VERSION)
     if not newest or MARKER not in text:
         raise Problem("the download doesn't look right, so nothing was changed.", "Try again later.")
@@ -2412,9 +3459,10 @@ ACTIONS = {"start": do_start, "stop": do_stop, "clear-memory": do_clear_memory, 
            "setup": do_setup, "tune": do_tune, "enable-background": do_enable_background,
            "disable-background": do_disable_background, "health": do_health, "status": do_status, "test": do_test,
            "open-code-status": do_open_code_status, "open-code-test": do_open_code_test, "list": do_list,
-           "recommend": do_recommend}
-TAKES_WORDS = ("start", "stop", "llm-setup", "recommend")
-WITHOUT_MODELS = ("stop", "clear-memory", "llm-setup", "disable-background", "health", "status", "open-code-status")
+           "recommend": do_recommend, "run": do_run, "image": do_image,
+           "setup-images": do_setup_images}
+TAKES_WORDS = ("run", "image", "start", "stop", "llm-setup", "recommend")
+WITHOUT_MODELS = ("run", "image", "setup-images", "stop", "clear-memory", "llm-setup", "disable-background", "health", "status", "open-code-status")
 
 
 def find_command(words):
@@ -2466,14 +3514,18 @@ def execute(command, rest, pc=None, ports=None):
     pc = pc or look_at_computer(quiet=command not in ("list", "recommend"))
     if command == "autostart":
         return autostart(pc, ports)
-    models, lms = find_models(pc, ports, quiet=command not in ("list", "setup"))
+    if command in ("list", "setup"):
+        models, lms = find_models(pc, ports)
+    else:
+        with Loader("Checking your models", quiet=True) if terminal_works() else contextlib.suppress():
+            models, lms = find_models(pc, ports, quiet=True)
     if not models and command not in WITHOUT_MODELS:
         raise Problem("no models found.", "Download a .gguf model file, for example from https://huggingface.co/models",
                       TIP_INSTALL)
     ACTIONS[command](pc, models, lms, rest)
 
 
-OPTION_NAMES = [name.split()[0] for name in OPTIONS]
+OPTION_NAMES = [name.split()[0] for name in OPTIONS] + list(PICTURE_OPTIONS)
 
 
 def main():
@@ -2488,6 +3540,10 @@ def main():
                 raise Problem("--port needs a number, such as --port 9000")
             elif int(value) not in (LMS_PORT, OLLAMA_PORT, LLAMA_PORT):
                 ports[int(value)] = "your choice"
+        elif a in PICTURE_OPTIONS or a == "--style":
+            if not args or args[0].startswith("--"):
+                raise Problem("%s needs a value." % a, ("local-ai help image", "See the choices"))
+            OPTS["--type" if a == "--style" else a] = args.pop(0)
         elif a in OPTIONS:
             OPTS[a] = True
         elif a.startswith("-") and a not in PHRASES:
@@ -2514,9 +3570,7 @@ if __name__ == "__main__":
     try:
         main()
     except Problem as problem:
-        text = str(problem)
-        print("\n%s %s" % (mark("fail"), paint(text[:1].upper() + text[1:], "bold")))
-        steps("What to do", problem.tips)
+        show_problem(problem)
         sys.exit(1)
     except (KeyboardInterrupt, EOFError):
         print("\nStopped at your request.")

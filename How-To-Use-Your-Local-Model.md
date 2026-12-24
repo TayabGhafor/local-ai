@@ -21,6 +21,8 @@ It starts the model you used last and shows a menu. Wait for **"Ready"**, then o
 | `local-ai` | Starts the last model and shows a menu |
 | `local-ai start` | Starts a model; choose from a list if you have several |
 | `local-ai start code` | Starts your best model for a job: `code`, `security`, `plan`, `images` or `quick` |
+| `local-ai run` | Opens a chat, or the picture maker for picture models |
+| `local-ai image` | Makes a picture from your description |
 | `local-ai stop` | Stops a model; choose one or `all` if several are running |
 | `local-ai clear-memory` | Stops every model and gives the memory back |
 | `local-ai status` | Shows what's running |
@@ -49,6 +51,8 @@ To keep two models running, use `local-ai start NAME --alongside`. It only works
 | You want to | Use | Speed |
 |---|---|---|
 | Ask a question or paste in a bit of code | **LM Studio** chat | Short questions: under a minute or so |
+| Chat without opening an app | **`local-ai run`** in the Terminal | Same as LM Studio |
+| Make a picture | **`local-ai image`** in the Terminal | See part 10 |
 | Have it open and check files in your project | **OpenCode** | First reply: about 10 minutes without a graphics card. After that, often a few minutes or less |
 
 **Use LM Studio whenever you can.** It's much quicker because it doesn't send OpenCode's long instructions.
@@ -177,7 +181,34 @@ local-ai stop
 
 This gives the model's memory back to your computer. If several models are running, choose one or `all`. To stop everything at once, run `local-ai clear-memory`.
 
-## 10. Quick fixes
+## 10. Make pictures
+
+1. The first time, run `local-ai setup images`. It downloads the parts that are missing.
+2. Run `local-ai image` and describe your picture.
+3. Check the suggested type, look, angle, light, shape and size. Type a line's number to change it.
+4. Press Enter to start. Keep the lid open and the laptop plugged in.
+
+The picture appears in the Terminal and is saved in `Pictures/local-ai`. Afterwards you can open it, make another like it, or change something and try again.
+
+**How long it takes:** On a laptop with an Intel i7-8665U and no graphics card, a small picture took about 11 minutes with the laptop plugged in. Start small, and make a bigger one once you like the result.
+
+**Write a good description.** Say who or what, where, and what is happening:
+
+| Instead of | Try |
+|---|---|
+| a dog | a small brown dog running through shallow waves on an empty beach |
+| a logo | a coffee cup with steam shaped like a leaf |
+| a city | a narrow old street after rain, with lanterns and a parked bicycle |
+
+- Describe what you want to see, not what you don't want.
+- For words in the picture, use line 7, **Text in it**, and keep them short.
+- To get the same picture again, use the same description, choices and size with the `--seed` number shown at the end.
+
+**From OpenCode:** type `/image` and a description. Your model asks for approval, starts the picture in the background and tells you where it will be saved. This can take a few minutes before the drawing even starts. To see how far it is, run `local-ai status`.
+
+**Quicker, without waiting for the model:** type `!` in an empty message box, then `local-ai image --background "your description"`.
+
+## 11. Quick fixes
 
 | Problem | Try this |
 |---|---|

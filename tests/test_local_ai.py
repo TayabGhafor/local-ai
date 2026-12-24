@@ -3,6 +3,7 @@
 Run with:  python3 tests/test_local_ai.py
 """
 import contextlib
+import hashlib
 import http.server
 import importlib.util
 import io
@@ -17,6 +18,7 @@ import tempfile
 import threading
 import types
 import unittest
+import zlib
 
 SCRIPT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "setup-local-ai.py")
 GB = 10 ** 9
@@ -63,6 +65,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 {"id": "/m/Devstral-Small.gguf", "meta": {"n_ctx": 40000, "size": 3 * GB}}, {"id": "text-embed"}]})
         if s.kind == "web":
             return self.send({"object": "list", "data": "hello"})
+        if self.path == "/file":
+            start = int((self.headers.get("Range") or "bytes=0-")[6:-1])
+            self.send_response(206 if start else 200)
+            self.end_headers()
+            s.starts.append(start)
+            return self.wfile.write(s.file[start:])
         if "/api/ps" in self.path:
             return self.send({"models": [{"name": n, "context_length": s.ollama[n]} for n in s.on]})
         if "/api/tags" in self.path:
@@ -79,6 +87,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if "create" in self.path:
             s.ollama[name + ":latest" if ":" not in name else name] = q["parameters"]["num_ctx"]
             return self.send({"status": "success"})
+        if "chat" in self.path and q.get("stream"):
+            self.send_response(200)
+            self.end_headers()
+            s.chats.append(q["messages"])
+            for part in ({"reasoning_content": "hmm"}, {"content": "Hel"}, {"content": "lo\x1b[31m!"}):
+                self.wfile.write(b"data: " + json.dumps({"choices": [{"delta": part}]}).encode() + b"\n\n")
+            return self.wfile.write(b'data: {"choices": [], "usage": {"completion_tokens": 3}}\n\ndata: [DONE]\n\n')
         if "chat" in self.path:
             calls = [{"function": {"name": "list_files"}}] if q.get("tools") else []
             return self.send({"choices": [{"message": {"content": "hi there", "tool_calls": calls}}],
@@ -118,6 +133,7 @@ class World:
                                            processor=lambda: "", mac_ver=lambda: ("26.0",))
         m.HOME, m.DATA_DIR = self.home, os.path.join(self.home, "data")
         m.CONFIG_DIR = os.path.join(self.home, "opencode")
+        m.IMAGE_DIR = os.path.join(self.home, "images")
         self.settings_file = os.path.join(m.CONFIG_DIR, name)
         m.LMS_PORT, m.OLLAMA_PORT, m.LLAMA_PORT, other_port = [free_port() for _ in range(4)]
         self.other_port, m.OTHER_PORTS = other_port, {other_port: "llama.cpp"}
@@ -140,6 +156,7 @@ class World:
     def serve(self, port, host="127.0.0.1", kind="", ollama=None):
         server = http.server.ThreadingHTTPServer((host, port), Handler)
         server.kind, server.on, server.ollama = kind, set(), dict(ollama or {})
+        server.chats, server.starts, server.file = [], [], b""
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.test.addCleanup(server.server_close)
         self.test.addCleanup(server.shutdown)
@@ -431,7 +448,7 @@ class StartAndStop(unittest.TestCase):
         w.m.script_path = lambda: SCRIPT
         self.assertIn("Ready", w()[0])
         self.assertIn("Running: tiny-1b", w()[0])
-        self.assertIn("Model apps", w(answers=["9"])[0])
+        self.assertIn("Model apps", w(answers=["12"])[0])
 
     def test_opencode_untouched_until_set_up(self):
         w = World(self)
@@ -521,7 +538,230 @@ class Messages(unittest.TestCase):
     def test_picture_models(self):
         w = World(self, models=[TINY])
         self.assertIn("pictures", w("llm-setup", gguf(os.path.join(w.home, "a.gguf"), "flux"))[1])
-        self.assertIn("only answer in text", w("llm-setup", gguf(os.path.join(w.home, "Qwen-Image-x.gguf"), "qwen3vl"))[0])
+        self.assertIn("part of a picture model", w("llm-setup", gguf(os.path.join(w.home, "Qwen-Image-x.gguf"), "qwen3vl"))[0])
+
+
+def png(path, width=40, height=30, method=4):
+    """Write a small picture: red on the left, blue on the right."""
+    rows, above = b"", bytearray(width * 3)
+    for y in range(height):
+        row = bytearray(b"".join(bytes((200, 10, y) if x < width // 2 else (10, 20, 220)) for x in range(width)))
+        out = bytearray()
+        for i, value in enumerate(row):
+            a, b, c = (row[i - 3], above[i], above[i - 3]) if i >= 3 else (0, above[i], 0)
+            p = a + b - c
+            near = min((abs(p - a), 0, a), (abs(p - b), 1, b), (abs(p - c), 2, c))[2]
+            out.append((value - (0, a, b, (a + b) // 2, near)[method]) & 255)
+        rows, above = rows + bytes([method]) + bytes(out), row
+
+    def block(name, body):
+        return struct.pack(">I", len(body)) + name + body + struct.pack(">I", zlib.crc32(name + body))
+    with open(path, "wb") as f:
+        f.write(b"\x89PNG\r\n\x1a\n" + block(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+                + block(b"IDAT", zlib.compress(rows)) + block(b"IEND", b""))
+    return path
+
+
+class Pictures(unittest.TestCase):
+    def world(self, fail=False, **more):
+        """A computer where the picture parts are ready, with a pretend picture program."""
+        if os.name == "nt":
+            self.skipTest("the pretend program needs Linux or macOS")
+        w = World(self, **more)
+        sample = png(os.path.join(w.home, "sample.png"))
+        w.log = os.path.join(w.home, "asked.json")
+        program = os.path.join(w.home, "sd-cli")
+        with open(program, "w", encoding="utf-8") as f:
+            f.write("""#!%s
+import json, shutil, sys
+json.dump(sys.argv[1:], open(%r, "w"))
+print("[I] sampling started: method=euler, steps=8")
+for i in range(1, 9):
+    sys.stdout.write("\\r  |==>   | %%d/8 -  0.01s/it - ETA 00:00\\x1b[K" %% i)
+    sys.stdout.flush()
+if %r:
+    print("\\n[E] out of memory")
+    sys.exit(1)
+shutil.copy(%r, sys.argv[sys.argv.index("-o") + 1])
+""" % (sys.executable, w.log, fail, sample))
+        os.chmod(program, 0o755)
+        w.m.engine_program = lambda: program
+        w.m.missing_parts, w.m.find_reader = lambda lms: [], lambda lms: "reader.gguf"
+        old = os.getcwd()
+        self.addCleanup(os.chdir, old)
+        os.chdir(w.home)
+        return w
+
+    def asked(self, w):
+        with open(w.log, encoding="utf-8") as f:
+            args = json.load(f)
+        return {a: b for a, b in zip(args, args[1:]) if a.startswith("-")}
+
+    def saved(self, w):
+        return [f for f in os.listdir(w.home) if f.endswith(".png") and f != "sample.png"]
+
+    def test_direct(self):
+        w = self.world()
+        out, problem = w("image", "a", "red", "bicycle", "--type", "cartoon", "--light", "neon", "--shape", "wide", "--seed", "5")
+        self.assertIsNone(problem, out)
+        asked = self.asked(w)
+        self.assertEqual(asked["-p"], "A colourful cartoon of a red bicycle, night, glowing neon lights.")
+        self.assertEqual((asked["-W"], asked["-H"], asked["-s"]), ("640", "416", "5"))
+        self.assertIn("Step 7 of 8 done", out)
+        self.assertEqual(len(self.saved(w)), 1)
+        w("image", "a red bicycle", "--seed", "5")
+        self.assertEqual(len(self.saved(w)), 2)         # never replaces a picture
+
+    def test_screen(self):
+        w = self.world()
+        out, problem = w("image", answers=[
+            "a lighthouse at sunset", "1", "3", "4", "0", "6", "3", "7", "HELLO", "x", "", "a", ""])
+        self.assertIsNone(problem, out)
+        self.assertIn("Golden sunset", out)             # suggested from the words
+        prompt = self.asked(w)["-p"]
+        self.assertTrue(prompt.startswith("A detailed painting of a lighthouse at sunset"), prompt)
+        self.assertIn('"HELLO"', prompt)
+        self.assertEqual(out.count("Your picture is ready"), 2)
+        self.assertIn("Nothing was changed", w("image", "a cat", answers=["q"])[0])
+        w("image", "a cat", answers=["1", "3", "5", "2", "", "c", "2", "8", "", ""])      # change one thing, keep the rest
+        asked = self.asked(w)
+        self.assertTrue(asked["-p"].startswith("A detailed painting of a cat, black and white"), asked["-p"])
+        self.assertEqual(asked["-W"], "640")
+
+    def test_problems(self):
+        w = self.world(fail=True)
+        self.assertIn("out of memory", w("image", "a cat")[1])
+        self.assertEqual(self.saved(w), [])
+        for args, reason in ((["image"], "say what"), (["image", "x", "--size", "giant"], "--size must"),
+                             (["image", "x", "--type", "zzz"], "isn't one of"), (["image", "x", "--seed", "a"], "whole number"),
+                             (["image", "x", "--look"], "needs a value")):
+            self.assertIn(reason, w(*args)[1])
+        w = self.world(free=2 * GB, loaded=["tiny-1b"])
+        self.assertIn("needs about 6 GB", w("image", "a cat")[1])
+        self.assertEqual(w.running, ["tiny-1b"])
+        w.m.free_memory = lambda: 8 * GB
+        self.assertIn("needs about 11 GB", w("image", "a cat", "--size", "large")[1])
+        self.assertIsNone(w("image", "a cat")[1])
+        w.m.free_memory = lambda: 2 * GB if w.running else 40 * GB
+        w("image", "a cat", answers=["", "y", ""])
+        self.assertEqual((w.running, len(os.listdir(os.path.join(w.home, "local-ai")))), ([], 1))
+
+    def test_finding_the_reader(self):
+        w = World(self, models=[TINY])
+        m, folder = w.m, os.path.join(w.home, "lms", "models")
+        os.makedirs(folder)
+        names = ["a/Qwen3-VL-8B-other.gguf", "a/Qwen-Image-2.1-x.gguf"]
+        facts = {names[0]: {"general.architecture": "llama"},
+                 names[1]: {"general.architecture": "qwen3vl", "qwen3vl.embedding_length": 4096}}
+        os.makedirs(os.path.join(folder, "a"))
+        for name in names:
+            open(os.path.join(folder, name), "w").close()
+        m.lms_json = lambda lms, *a: [{"path": n} for n in ["gone/qwen-image-2.1.gguf"] + names]
+        m.read_gguf = lambda path: facts[os.path.relpath(path, folder).replace(os.sep, "/")]
+        lms = os.path.join(w.home, "lms", "bin", "lms")
+        self.assertEqual(m.missing_parts(lms), [m.DRAWER, m.DECODER])
+        self.assertEqual(m.find_reader(lms), os.path.join(folder, *names[1].split("/")))
+        m.read_state = lambda: {}
+        self.assertIn(m.READER, m.missing_parts(None))
+
+    def test_background(self):
+        w, started = self.world(), []
+        w.m.spawn = lambda command, log: started.append(command) or os.getpid()
+        out, problem = w("image", 'a "cat"; rm x', "--background", "--type", "photo")
+        self.assertIsNone(problem)
+        self.assertIn("in the background", out)
+        self.assertIn('a "cat"; rm x', started[0])      # passed on as one piece, never through a shell
+        self.assertIn("Picture being made", w("status")[0])
+        self.assertIn("already being made", w("image", "a dog", "--background")[1])
+
+    def test_showing_pictures(self):
+        w = World(self)
+        for method in range(5):
+            width, height, dot, rows = w.m.read_png(png(os.path.join(w.home, "x.png"), method=method))
+            self.assertEqual((width, height, dot, tuple(rows[7][:3]), tuple(rows[7][-3:])), (40, 30, 3, (200, 10, 7), (10, 20, 220)))
+        w.m.colours_work, w.m.can_show, out = lambda: True, lambda text: True, io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertTrue(w.m.show_picture(os.path.join(w.home, "x.png")))
+            self.assertFalse(w.m.show_picture(SCRIPT))
+        self.assertIn("\u2580", out.getvalue())
+
+    def test_setup_and_opencode(self):
+        w = self.world(config={})
+        self.assertIsNone(w("setup", "images")[1])
+        path = os.path.join(w.m.CONFIG_DIR, "commands", "image.md")
+        with open(path, encoding="utf-8") as f:
+            self.assertIn("--background", f.read())
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("mine")
+        self.assertIn("left it alone", w("setup", "images")[0])
+        self.assertIn("aren't set up", World(self)("image", "a cat")[1])
+
+    def test_downloads(self):
+        w = World(self)
+        port = free_port()
+        server, data = w.serve(port), os.urandom(3000000)
+        server.file, path = data, os.path.join(w.home, "images", "file")
+        part = ("file", "http://127.0.0.1:%d/" % port, len(data), hashlib.sha256(data).hexdigest())
+        os.makedirs(os.path.dirname(path))
+        with open(path + ".part", "wb") as f:
+            f.write(data[:1000])
+        with contextlib.redirect_stdout(io.StringIO()):
+            w.m.download(part, path)
+            with open(path, "rb") as f:
+                self.assertEqual((f.read() == data, server.starts), (True, [1000]))
+            with self.assertRaises(w.m.Problem):
+                w.m.download(part[:3] + ("0" * 64,), path + "2")
+        self.assertEqual(os.listdir(os.path.dirname(path)), ["file"])
+
+
+class Run(unittest.TestCase):
+    def test_chat(self):
+        w = World(self, models=[TINY])
+        out, problem = w("run", answers=["1", "hi", "again", "/new", "third", "/what", "/exit"])
+        self.assertIsNone(problem, out)
+        self.assertIn("Hello", out)
+        self.assertNotIn("\x1b[31m", out)               # hidden codes are removed
+        self.assertEqual([len(c) for c in w.server.chats], [1, 3, 1])
+
+    def test_picture_in_a_chat_brings_the_model_back(self):
+        w = World(self, models=[TINY])
+        w.m.do_image = lambda *a: w.running.clear()
+        out, problem = w("run", "tiny", answers=["/image a cat", "hi", "/exit"])
+        self.assertIsNone(problem, out)
+        self.assertEqual((w.running, len(w.server.chats)), (["tiny-1b"], 1))
+
+    def test_requests(self):
+        w, seen = World(self, models=[TINY]), []
+        w.m.do_image = lambda pc, models, lms, words: seen.append(words)
+        for text in ("draw a red bicycle", "make me a picture of a red bicycle", "create an image", "please paint a cat"):
+            w("run", text, answers=[])
+        self.assertEqual(seen, ["a red bicycle", "a red bicycle", "", "a cat"])
+
+    def test_picks_the_right_screen(self):
+        seen, picture = [], lm("qwen-image-2.1-turbo-uncensored-ad", 5)
+        w = World(self, models=[TINY, picture])
+        w.m.do_image, w.m.do_chat = lambda *a: seen.append("image"), lambda *a: seen.append("chat")
+        for args, answers in ((["run", "qwen-image"], []), (["run"], ["1"]), (["run", "tiny"], []), (["run", "image"], []),
+                              (["run", "draw a red bicycle"], [])):
+            self.assertIsNone(w(*args, answers=answers)[1])
+        self.assertEqual(seen, ["image", "image", "chat", "image", "image"])
+        self.assertIn("makes pictures", w("list")[0])
+        self.assertIsNotNone(w("run", "tiny")[1])
+
+
+class Loaders(unittest.TestCase):
+    def test_times(self):
+        m = World(self).m
+        self.assertEqual([m.clock(x) for x in (5, 75, 3900)], ["0:05", "1:15", "1:05:00"])
+        self.assertEqual([m.in_words(x) for x in (1, 60, 660)], ["1 second", "60 seconds", "11 minutes"])
+        m.remember_time("a", 10)
+        m.remember_time("a", 40)
+        self.assertEqual(m.usual_time("a"), 30)
+        loader = m.Loader("Working", "a")
+        self.assertIn("0:30 left", loader.row(0))
+        self.assertLess(len(loader.row(0)), 80)
+        m.remember_time("picture:512x512", 100)
+        self.assertGreater(m.picture_time(1024, 1024), 400)
 
 
 class Update(unittest.TestCase):

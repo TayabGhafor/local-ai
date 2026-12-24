@@ -137,6 +137,15 @@ local-ai enable background
 
 The model you used last now starts each time you log in. It uses memory the whole time. To turn this off, run `local-ai disable background`.
 
+## Step 8: Set up pictures (optional)
+
+```bash
+local-ai setup images
+local-ai image
+```
+
+The first command downloads a picture model (up to 9.9 GB) and adds `/image` to OpenCode. The second asks what you want to see and makes it. More in [How to use your local model](How-To-Use-Your-Local-Model.md#10-make-pictures).
+
 ---
 
 ## What speed to expect
@@ -169,6 +178,7 @@ Start with `local-ai health`. It shows what's wrong and how to fix it. `local-ai
 ## Remove things
 
 - **The command:** `local-ai uninstall`. Your models and settings are kept.
+- **The picture model:** delete the `.local/share/local-ai/images` folder in your home folder.
 - **A model:** delete it inside LM Studio or Ollama. For llama.cpp, delete the `.gguf` file.
 
 ## Stay safe

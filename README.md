@@ -2,7 +2,7 @@
 
 **Set up AI models on your own computer and use them in [OpenCode](https://opencode.ai), with one simple command.**
 
-You download a model file. `local-ai` installs it in LM Studio, Ollama or llama.cpp, picks settings that suit your computer, starts it, and connects it to OpenCode.
+You download a model file. `local-ai` installs it in LM Studio, Ollama or llama.cpp, picks settings that suit your computer, starts it, and connects it to OpenCode. You can also chat and [make pictures](#make-pictures) in the Terminal.
 
 - **Private:** models run on your computer, and `local-ai` warns you if other devices can reach them.
 - **Simple:** choose from lists, or type one command.
@@ -47,6 +47,8 @@ Restart OpenCode and choose the model whose name ends in **(local)**.
 | `local-ai` | Starts your last model and shows a menu |
 | `local-ai start` | Starts a model; choose from a list if you have several |
 | `local-ai stop` | Stops a model; choose one or `all` if several are running |
+| `local-ai run` | Opens a chat for text models, or the picture maker for picture models |
+| `local-ai image` | Makes a picture from your description |
 | `local-ai clear-memory` | Stops every model and gives the memory back |
 
 ### Set up
@@ -55,6 +57,7 @@ Restart OpenCode and choose the model whose name ends in **(local)**.
 |---|---|
 | `local-ai llm-setup` | Installs a model file: choose one it finds, or paste its path |
 | `local-ai setup open-code` | Connects your models to OpenCode with recommended settings |
+| `local-ai setup images` | Downloads the picture model and adds `/image` to OpenCode |
 | `local-ai tune` | Resets your models in OpenCode to the recommended settings |
 | `local-ai enable background` | Starts your model each time you log in |
 | `local-ai disable background` | Turns that off |
@@ -103,11 +106,13 @@ How to fix it
 
 `✓` means fine, `!` means worth fixing, `✗` means broken, and `○` means off or not used. Colours are used where the Terminal supports them. To turn them off, set `NO_COLOR=1`.
 
+Slow commands show a loader with the time so far. Once `local-ai` has seen how long something takes on your computer, it also shows the time left and when it should be ready.
+
 If you mistype a command, it suggests the closest one.
 
 ### Updates
 
-`local-ai update` downloads the newest version from GitHub, checks that it runs on your computer, and only then replaces the old one. Your models and settings are kept. It's the only `local-ai` command that goes online, and it never checks for updates by itself.
+`local-ai update` downloads the newest version from GitHub, checks that it runs on your computer, and only then replaces the old one. Your models and settings are kept. Only `local-ai update` and the picture model's download go online, and it never checks for updates by itself.
 
 While this repository is private, updating also needs [GitHub's command-line tool](https://cli.github.com), signed in to an account that has access.
 
@@ -120,7 +125,39 @@ While this repository is private, updating also needs [GitHub's command-line too
 | `--no-start` | With `setup open-code`: doesn't start a model |
 | `--include-big` | Allows a model that looks too big (it can freeze your computer) |
 | `--port N` | Also looks for a model app on this port |
+| `--background` | With `image`: makes the picture in the background |
 | `--yes` | Asks no questions and uses the recommended choices |
+
+## Make pictures
+
+```bash
+local-ai setup images                      # first time only: up to 9.9 GB
+local-ai image                             # answer a few questions
+local-ai image "a red bicycle by a lake"   # start with your description
+```
+
+Describe your picture, and `local-ai` suggests a type, look, angle, light, shape and size. Change any line, then press Enter:
+
+```text
+  1  Type        Photo
+  2  Look        Cinematic
+  3  Angle       Eye level
+  4  Light       Golden sunset
+  5  Shape       Square (1:1)
+  6  Size        Small, 512 x 512 dots, about 11 minutes
+  7  Text in it  None
+
+  Enter make it   1-7 change a line   d new description   q cancel
+```
+
+While it draws, you see the step, time so far, time left and finish time. Then the picture appears in the Terminal, and the full version is saved in `Pictures/local-ai`.
+
+- **In OpenCode:** type `/image a red bicycle by a lake`. OpenCode asks for your approval first. The picture is made in the background, so follow it with `local-ai status`.
+- **In scripts:** set everything yourself, such as `--type cartoon --look minimal --angle close-up --light studio --shape wide --size medium --seed 5 --output cat.png`. See `local-ai help image`.
+- **Speed:** On a laptop with an Intel i7-8665U and no graphics card, a small picture took about 11 minutes with the laptop plugged in. Bigger pictures take much longer.
+- **Memory:** about 6 GB should be free for a small picture, 7 GB for medium and 11 GB for large.
+
+It uses [Qwen Image 2.1 Turbo](https://huggingface.co/unsloth/Qwen-Image-2.1-Turbo-GGUF) with [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp), because LM Studio, Ollama and llama.cpp can't make pictures. If LM Studio already has a matching text reader (Qwen3-VL 8B), it's reused and the download is 4.9 GB. There's no version for Intel Macs or ARM computers running Linux or Windows.
 
 ## Choose a model for the job
 
@@ -159,6 +196,8 @@ For apps in the last row, start the model in the app. `local-ai` then connects i
 | The command | `~/.local/bin/local-ai` and `~/.local/share/local-ai`, or `%LOCALAPPDATA%\local-ai` on Windows |
 | Your PATH | One marked line in your shell's start-up file, or your user PATH on Windows; only if needed |
 | Its own notes | `~/.config/local-ai` |
+| The picture model | `~/.local/share/local-ai/images`, or `%LOCALAPPDATA%\local-ai\images` on Windows. Only if you set it up |
+| Your pictures | `Pictures/local-ai`, or the current folder when used from OpenCode or a script |
 | OpenCode settings | `~/.config/opencode`. It makes a backup before adding or resetting models |
 | Start at login | Only if you turn it on |
 
@@ -175,14 +214,14 @@ It never needs administrator rights, and it keeps your original model files.
 
 - Without a graphics card, the first reply in OpenCode can take 10 minutes or more.
 - LM Studio must be able to run without its window for background start. `local-ai` tells you if that needs turning on.
-- Models that make pictures or video can't be used. LM Studio, Ollama and llama.cpp only answer in text.
+- Only the picture model above is supported. Other picture or video models can't be used.
 - Separate picture add-ons (`mmproj` files) aren't installed. To use one, add the model inside your model app.
 
 ## How it's tested
 
 | System | Tested so far |
 |---|---|
-| Linux | For real, with LM Studio, Ollama and llama.cpp, including answers through OpenCode. Start at login was tested by running its start-up command, not by restarting a computer |
+| Linux | For real, with LM Studio, Ollama and llama.cpp, including answers through OpenCode. Pictures were made on the processor only, not on a graphics card. Start at login was tested by running its start-up command, not by restarting a computer |
 | macOS, Windows | **Simulated only.** It hasn't run on a real Mac or Windows computer yet, so please report any problems |
 
 This repository also has an automatic GitHub check (`.github/workflows/check.yml`) that runs the script on real Linux, macOS and Windows machines. It hasn't completed a run yet.
