@@ -150,7 +150,7 @@ It never needs administrator rights, and it keeps your original model files.
 
 | System | Tested so far |
 |---|---|
-| Linux | For real, with LM Studio, Ollama and llama.cpp, including answers through OpenCode |
+| Linux | For real, with LM Studio, Ollama and llama.cpp, including answers through OpenCode. Start at login was tested by running its start-up command, not by restarting a computer |
 | macOS, Windows | **Simulated only.** It hasn't run on a real Mac or Windows computer yet, so please report any problems |
 
 This repository also has an automatic GitHub check (`.github/workflows/check.yml`) that runs the script on real Linux, macOS and Windows machines. It hasn't completed a run yet.

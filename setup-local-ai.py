@@ -331,7 +331,7 @@ def find_lms():
 def lms_json(lms, *args):
     ok, out, everything = run([lms] + list(args) + ["--json"], 90)
     try:
-        return json.loads(out)
+        return json.loads(out[max(out.find("["), 0):])      # skip any message before the list
     except ValueError:
         raise Problem("LM Studio didn't answer. Open the LM Studio app, then run this again.\n"
                       "  Details: " + everything[-300:])
@@ -407,7 +407,12 @@ def find_models(pc, ports, quiet=False):
     models, lms = [], find_lms()
     if lms:
         try:
-            found = lmstudio_models(lms)
+            try:
+                found = lmstudio_models(lms)
+            except Problem:         # it may be asleep, such as right after the computer starts
+                run([lms, "daemon", "up"], 90)
+                time.sleep(2)
+                found = lmstudio_models(lms)
             say("  LM Studio:  %d found" % len(found))
             models += found
         except Problem as e:
@@ -773,7 +778,7 @@ def saved_context(settings, m):
     """The conversation size OpenCode expects for this model."""
     try:
         value = settings["providers"][m["app"]]["models"][m["id"]]["limit"]["context"]
-        return value if isinstance(value, int) and value > 0 else CONTEXT
+        return value if isinstance(value, int) and value >= MIN_CONTEXT else CONTEXT
     except (KeyError, TypeError):
         return CONTEXT
 
@@ -803,7 +808,7 @@ def sync_opencode(m, lms, pc):
             if (old is None and "small_model" not in settings) or OUR_MODEL.match(str(old)):
                 title["model"] = "%s/%s" % (m["app"], m["id"])
             context = m.get("context")
-            if context and saved_context(settings, m) > context:
+            if context and MIN_CONTEXT <= context < saved_context(settings, m):
                 entry = section(section(section(section(settings, "providers"), m["app"]), "models"), m["id"])
                 entry["limit"] = {"context": context, "output": min(8192, context // 4)}
         change_opencode(edit, quiet=True, small=True)
@@ -932,6 +937,10 @@ def start_lmstudio_server(lms):
             details = run(command, 120)[2]
             if not wait_for(lmstudio_on, 30):
                 raise Problem("LM Studio didn't start. Open the LM Studio app, then try again.\n  Details: " + details[-300:])
+        if open_to_network(LMS_PORT):
+            run([lms, "server", "stop"], 60)        # never leave it open to others
+            raise Problem("LM Studio let other devices on your network in, so I stopped it. Turn off network access in "
+                          "its settings, then try again.")
     check_private(LMS_PORT, "LM Studio")
 
 
@@ -970,7 +979,8 @@ def load(m, lms, pc, context):
             done, details = start_llama_server(m, pc, size)
         if done:
             if size < context:
-                print("  Note: it only has room for %d tokens, so keep chats short" % size)
+                print("  Note: there was only room for %d tokens, so keep chats short. To try for more later,\n"
+                      "  close other apps, then run: local-ai tune, and then: local-ai start" % size)
             return size
         if m["app"] == "ollama":
             break
@@ -1094,6 +1104,9 @@ def start_model(m, models, lms, pc, alongside=False):
         for x in others:
             print("  Stopping %s..." % x["id"], flush=True)
             unload(x, lms)
+    if len(mine) == 1 and mine[0]["busy"] and (mine[0]["context"] or want) < min(MIN_CONTEXT, want):
+        raise Problem("%s is still answering, and needs a restart to get more room. Wait for it to finish, then try again."
+                      % m["id"])
     if len(mine) == 1 and (mine[0]["busy"] or (mine[0]["context"] or want) >= want):
         print("  %s is already running" % m["id"])
         change_state(last=[m["app"], m["id"]])
@@ -1761,7 +1774,7 @@ def do_setup(pc, models, lms, words):
         print("\nDone. To start a model, run: local-ai start")
         return
     print("\nStarting a model")
-    chosen = start_model(chosen, models, lms, pc)
+    chosen = start_model(chosen, models, lms, pc, alongside=(chosen["app"], chosen["id"]) in active)
     sync_opencode(chosen, lms, pc)
     tell_ready(chosen)
     print("\nNext:\n  local-ai open-code status   check the connection (quick)\n"
@@ -1851,6 +1864,9 @@ def check_apps(models, lms):
     print("\nMODEL APPS")
     apps = installed_apps(lms)
     for app, port in (("lmstudio", LMS_PORT), ("ollama", OLLAMA_PORT), ("llamacpp", LLAMA_PORT)):
+        if app == "lmstudio" and not lms and find_lms():
+            line("fail", MANAGED[app], "installed, but not answering", "open the LM Studio app, then try again")
+            continue
         if app not in apps:
             line("off", MANAGED[app], "not installed")
             continue
@@ -1859,7 +1875,7 @@ def check_apps(models, lms):
             line("fail", MANAGED[app], "other devices on your network can reach it", "turn off network access in its settings")
         else:
             line("ok" if on else "off", MANAGED[app], "on, only reachable from this computer" if on else "installed, not running")
-    if not apps:
+    if not apps and not find_lms():
         line("fail", "Any app", "no app to run models", "install LM Studio from https://lmstudio.ai")
     for port in sorted({m["port"] for m in models if m["app"] not in MANAGED}):
         line("ok", "Port %d" % port, "another model app is running")
@@ -2110,9 +2126,16 @@ def welcome(pc, ports):
 def power_up(pc, ports):
     """Plain 'local-ai': start the last model, then offer the menu."""
     models, lms = find_models(pc, ports, quiet=True)
+    if not models and find_lms() and not lms:
+        raise Problem("LM Studio isn't answering. Open the LM Studio app, then type local-ai again.")
     if not models:
         return welcome(pc, ports)
     active = running(lms)
+    for x in active:        # OpenCode can load a model with too little room; put that right
+        m = next((m for m in models if (m["app"], m["id"]) == (x["app"], x["id"])), None)
+        if m and x["context"] and x["context"] < min(MIN_CONTEXT, m["max"]) and not x["busy"]:
+            print("%s has too little room for OpenCode" % x["id"])
+            sync_opencode(start_model(m, models, lms, pc, alongside=True), lms, pc)
     if active:
         print("Running: " + ", ".join(x["id"] for x in active))
     else:

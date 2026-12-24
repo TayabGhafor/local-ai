@@ -270,7 +270,6 @@ class Setup(unittest.TestCase):
             self.assertEqual(w.backups, [])
         self.assertIn("version 1", World(self, version="1.2.3")("setup", "open-code")[1])
         self.assertIn("no models found", World(self, models=[])("setup", "open-code")[1])
-        self.assertIn("other devices", World(self, exposed=True)("start", "tiny")[1] or "other devices")
 
     def test_other_apps(self):
         w = World(self, other="other")
@@ -359,6 +358,54 @@ class StartAndStop(unittest.TestCase):
         self.assertIn("too small for OpenCode", w("health")[0])
         w("start", "tiny")
         self.assertEqual([x["contextLength"] for x in w.loaded], [32768])
+
+        # The same, found by plain "local-ai", with another model running
+        w = World(self, loaded=["tiny-1b", "gemma-4-e4b"])
+        w("setup", "open-code")
+        self.assertEqual(len(w.running), 2)     # setting up OpenCode doesn't stop anything
+        w.m.script_path = lambda: SCRIPT
+        w.loaded[0]["contextLength"] = 8192
+        self.assertIsNone(w()[1])
+        self.assertEqual([x["contextLength"] for x in w.loaded], [32768, 32768])
+        # Too small and busy: explain, and don't save the small size
+        w = World(self, models=[TINY])
+        w("setup", "open-code")
+        w.loaded[0].update(contextLength=8192, status="generating")
+        self.assertIn("still answering", w("start")[1])
+        limit = w.settings["providers"]["lmstudio"]["models"]["tiny-1b"]["limit"]
+        self.assertEqual(limit["context"], 32768)
+
+    def test_network_access_is_refused(self):
+        w = World(self, models=[TINY])
+        w.m.open_to_network = lambda port: True
+        self.assertIn("network", w("start")[1])
+        self.assertEqual((w.loads, w.server), ([], None))
+        w = World(self, models=[TINY], loaded=["tiny-1b"])
+        w.m.open_to_network = lambda port: True
+        self.assertIn("network", w("start")[1])
+        self.assertIn("other devices", w("health")[0])
+
+    def test_sleeping_lm_studio_is_woken(self):
+        for wakes in (True, False):
+            w = World(self, models=[TINY])
+            w.m.script_path, w.m.time = lambda: SCRIPT, types.SimpleNamespace(**dict(vars(w.m.time), sleep=lambda n: None))
+            real, awake = w.run_program, []
+
+            def run(cmd, timeout=60):
+                if cmd[:2] == ["LMS", "daemon"]:
+                    awake.append(wakes)
+                    return True, "", ""
+                if cmd[0] == "LMS" and not any(awake):
+                    return False, "", "Waking up"
+                ok, out, everything = real(cmd, timeout)
+                return ok, "Waking up...\n" + out if "ls" in cmd else out, everything
+            w.m.run = run
+            out, problem = w()
+            if wakes:
+                self.assertIn("Ready: tiny-1b", out)
+            else:
+                self.assertIn("isn't answering", problem)
+                self.assertIn("installed, but not answering", w("health")[0])
 
     def test_less_memory_lowers_opencodes_limit(self):
         w = World(self, only16=True, models=[TINY])
