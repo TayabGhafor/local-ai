@@ -21,6 +21,7 @@ import math
 import os
 import platform
 import plistlib
+import queue
 import random
 import re
 import shlex
@@ -39,10 +40,9 @@ import urllib.request
 import zipfile
 import zlib
 
-VERSION = "1.3.0"
-WHATS_NEW = ["local-ai image --online makes pictures with a graphics card in your Google Colab account, much faster",
-             "local-ai online stop switches that card off; it also switches itself off after 10 idle minutes",
-             "Pictures are still made on your own computer unless you add --online"]
+VERSION = "1.3.1"
+WHATS_NEW = ["Online pictures carry on by themselves if the connection to Google drops",
+             "It works with the new colab image command, which is a separate script: colab-image.py"]
 REPO = "TayabGhafor/local-ai"      # where updates come from
 MARKER = "local-ai launcher"       # marks files this script created
 GB = 1e9
@@ -2212,16 +2212,15 @@ def read_png(path):
     return width, height, dot, rows
 
 
-def show_picture(path):
-    """Draw the picture in the Terminal with coloured blocks. Returns False if this Terminal can't."""
+def picture_rows(path, columns, lines):
+    """The picture as rows of coloured blocks that fit this space, or None if this Terminal can't show it."""
     if not colours_work() or not can_show("\u2580"):
-        return False
+        return None
     try:
         width, height, dot, rows = read_png(path)
     except (OSError, ValueError, IndexError, struct.error, zlib.error):
-        return False
-    window = shutil.get_terminal_size((80, 24))
-    across = min(window.columns - 4, 100, int((max(window.lines, 24) - 4) * 2 * width / height))
+        return None
+    across = max(min(columns, int(lines * 2 * width / height)), 1)
     down = max(int(across * height / width / 2), 1) * 2         # two dots in every character
     full = os.environ.get("COLORTERM") in ("truecolor", "24bit") or os.name == "nt"
 
@@ -2233,9 +2232,17 @@ def show_picture(path):
                 for i in range(x1, x2, max((x2 - x1) // 4, 1))]
         r, g, b = (sum(c) // len(dots) for c in zip(*dots))
         return "2;%d;%d;%d" % (r, g, b) if full else "5;%d" % (16 + 36 * (r * 5 // 255) + 6 * (g * 5 // 255) + b * 5 // 255)
-    print()
-    for y in range(0, down, 2):
-        print("  " + "".join("\033[38;%s;48;%sm\u2580" % (colour(x, y), colour(x, y + 1)) for x in range(across)) + "\033[0m")
+    return ["".join("\033[38;%s;48;%sm\u2580" % (colour(x, y), colour(x, y + 1)) for x in range(across)) + "\033[0m"
+            for y in range(0, down, 2)]
+
+
+def show_picture(path):
+    """Draw the picture in the Terminal with coloured blocks. Returns False if this Terminal can't."""
+    window = shutil.get_terminal_size((80, 24))
+    rows = picture_rows(path, min(window.columns - 4, 100), max(window.lines, 24) - 4)
+    if not rows:
+        return False
+    print("\n" + "\n".join("  " + row for row in rows))
     return True
 
 
@@ -2718,33 +2725,85 @@ while True:
                 call("jobs/%s/cancel" % f.read(), {})
         except Exception:
             pass
-        tell(stage="draw", step=0)
-        job = call("img_gen", {"prompt": ask["prompt"], "width": ask["width"], "height": ask["height"], "seed": ask["seed"],
-                               "output_format": "png", "sample_params": {
-                                   "sample_method": "euler", "sample_steps": len(ask["sigmas"]) - 1,
-                                   "custom_sigmas": ask["sigmas"], "guidance": {"txt_cfg": 1.0}}})["id"]
-        with open(home + "/job", "w") as f:
-            f.write(job)
-        last = None
-        while True:
-            state = call("jobs/" + job)
-            now = state.get("progress") or {}
-            seen = (now.get("stage"), now.get("completed"))
-            if seen != last:
-                last = seen
-                tell(stage="finish" if seen[0] in ("vae_decode", "encoding") else "draw", step=(seen[1] or 0) if seen[0] == "sampling" else 0)
-            if state["status"] in ("failed", "cancelled"):
-                raise RuntimeError(str((state.get("error") or {}).get("message") or state["status"]))
-            if state["status"] == "completed":
-                break
-            used()
-            time.sleep(0.4)
-        with open(home + "/out.png", "wb") as f:
-            f.write(base64.b64decode(state["result"]["images"][0]["b64_json"]))
+        seeds = ask.get("seeds")        # several pictures, or none to only get ready
+        for number, seed in enumerate([ask["seed"]] if seeds is None else seeds, 1):
+            name = "out.png" if seeds is None else "out-%d.png" % number
+            tell(stage="draw", step=0, number=number)
+            job = call("img_gen", {"prompt": ask["prompt"], "width": ask["width"], "height": ask["height"], "seed": seed,
+                                   "output_format": "png", "sample_params": {
+                                       "sample_method": "euler", "sample_steps": len(ask["sigmas"]) - 1,
+                                       "custom_sigmas": ask["sigmas"], "guidance": {"txt_cfg": 1.0}}})["id"]
+            with open(home + "/job", "w") as f:
+                f.write(job)
+            last = None
+            while True:
+                state = call("jobs/" + job)
+                now = state.get("progress") or {}
+                seen = (now.get("stage"), now.get("completed"))
+                if seen != last:
+                    last = seen
+                    tell(stage="finish" if seen[0] in ("vae_decode", "encoding") else "draw", step=(seen[1] or 0) if seen[0] == "sampling" else 0)
+                if state["status"] in ("failed", "cancelled"):
+                    raise RuntimeError(str((state.get("error") or {}).get("message") or state["status"]))
+                if state["status"] == "completed":
+                    break
+                used()
+                time.sleep(0.4)
+            with open(home + "/" + name, "wb") as f:
+                f.write(base64.b64decode(state["result"]["images"][0]["b64_json"]))
+            if seeds is not None:
+                tell(stage="saved", number=number, file=home + "/" + name)
         used()
         tell(stage="done")
     except Exception as error:
         tell(stage="error", text="%s" % error)
+'''
+
+
+# The worker runs by itself on the Colab computer, and this follows what it reports. If the connection drops, the
+# drawing goes on, and following again carries on from the last report.
+ONLINE_FOLLOW = r'''
+def local_ai_follow(worker, name, seen):
+    import json, os, subprocess, sys, time
+    home = "/content/local-ai"
+    os.makedirs(home, exist_ok=True)
+    events = home + "/events-%s.log" % name
+
+    def running():
+        try:
+            with open(home + "/worker.pid") as f:
+                pid = int(f.read())
+            with open("/proc/%d/cmdline" % pid) as f:
+                return pid if "worker.py" in f.read() else None
+        except (OSError, ValueError):
+            return None
+
+    if not os.path.exists(events):
+        if running():       # an earlier picture that nobody is waiting for
+            os.kill(running(), 9)
+        with open(home + "/worker.py", "w") as f:
+            f.write(worker)
+        with open(events, "w") as log:
+            process = subprocess.Popen([sys.executable, "-u", home + "/worker.py"], stdin=subprocess.DEVNULL, stdout=log,
+                                       stderr=subprocess.STDOUT, start_new_session=True)
+        with open(home + "/worker.pid", "w") as f:
+            f.write(str(process.pid))
+    beat = 0
+    while True:
+        alive = running()
+        with open(events) as f:
+            rows = f.read().split("\n")[:-1]
+        for number, row in enumerate(rows[seen:], seen + 1):
+            if row.startswith("LA:"):
+                row = "LA:" + json.dumps(dict(json.loads(row[3:]), n=number))
+            print(row, flush=True)
+        seen = max(seen, len(rows))
+        if not alive:
+            break
+        if time.time() - beat > 4:      # shows that the connection still works
+            beat = time.time()
+            print('LA:{"stage": "beat"}', flush=True)
+        time.sleep(0.3)
 '''
 
 
@@ -2857,30 +2916,93 @@ def online_parts(lms):
             for p in (ENGINES["linux-card"], DRAWER, DECODER, reader)]
 
 
+def online_events(question):
+    """Run the worker on our card. Gives back its reports one at a time, and connects again if the line goes quiet."""
+    name, seen, tail = "%s-%d" % (time.strftime("%H%M%S"), random.randrange(10 ** 6)), 0, []
+    worker = ONLINE_WORKER + "\nimport json\nlocal_ai_worker(json.loads(%r))\n" % json.dumps(question)
+    for attempt in range(5):
+        if attempt:
+            time.sleep(2)
+            online("restart-kernel", "-s", ONLINE_NAME)     # ends the old connection; the drawing itself goes on
+        handle, script = tempfile.mkstemp(suffix=".py")
+        with os.fdopen(handle, "w", encoding="utf-8") as f:
+            f.write(ONLINE_FOLLOW + "\nlocal_ai_follow(%r, %r, %d)\n" % (worker, name, seen))
+        process = subprocess.Popen([online_tool(), "exec", "-s", ONLINE_NAME, "--timeout", "60", "-f", script], stdin=subprocess.DEVNULL,
+                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=dict(os.environ, PYTHONUNBUFFERED="1"))
+        keep_awake(process.pid)
+        rows = queue.Queue()
+
+        def read(pipe=process.stdout, rows=rows):
+            for row in pipe:
+                rows.put(row.decode("utf-8", "replace").strip())
+            rows.put(None)
+        reader = threading.Thread(target=read, daemon=True)
+        reader.start()
+        try:
+            # Connecting usually takes 5 to 15 seconds. After that there is a sign of life every 4 seconds.
+            quiet = 45 if attempt else 25
+            while True:
+                try:
+                    row = rows.get(timeout=quiet)
+                except queue.Empty:
+                    tail = tail[-4:] + ["no answer for %d seconds" % quiet]
+                    break
+                if row is None:
+                    break
+                if not row.startswith("LA:"):
+                    tail = tail[-4:] + [plain(row)[:200]] if row else tail
+                    continue
+                quiet, event = 20, json.loads(row[3:])
+                seen = event.get("n", seen)
+                if event["stage"] == "error":
+                    raise Problem("the picture couldn't be made online.\n  Details: " + plain(event["text"])[:300],
+                                  ("local-ai online stop", "Switch the card off, then try again"))
+                if event["stage"] != "beat":
+                    yield event
+                if event["stage"] == "done":
+                    return
+        finally:
+            if process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(5)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
+            reader.join(5)
+            process.stdout.close()
+            os.remove(script)
+    raise Problem("the connection to Google Colab was lost.\n  Details: " + " | ".join(tail[-3:]), "Run the same command again.")
+
+
+def copy_online(remote, path):
+    """Copy a finished picture from the Colab computer to this one."""
+    partial, text = path[:-4] + ".unfinished.png", ""
+    for _ in range(3):      # the connection can fail for a moment
+        text = online("download", "-s", ONLINE_NAME, remote, partial)[1]
+        try:
+            with open(partial, "rb") as f:
+                good = f.read(8) == b"\x89PNG\r\n\x1a\n"
+        except OSError:
+            good = False
+        if good:
+            os.rename(partial, path)
+            return
+    if os.path.exists(partial):
+        os.remove(partial)
+    raise Problem("the picture couldn't be copied to this computer.\n  Details: " + plain(text)[-250:], "Run the same command again.")
+
+
 def make_picture_online(prompt, width, height, seed, path, lms, pc):
     """Make one picture with Google Colab. Returns the seconds the drawing took."""
     card, key = start_card(), "online:%dx%d" % (width, height)
     question = {"prompt": prompt, "width": width, "height": height, "seed": seed, "parts": online_parts(lms),
                 "sigmas": [float(x) for x in SIGMAS.split(",")], "idle": ONLINE_IDLE * 60}
-    handle, script = tempfile.mkstemp(suffix=".py")
-    with os.fdopen(handle, "w", encoding="utf-8") as f:
-        f.write(ONLINE_WORKER + "\nimport json\nlocal_ai_worker(json.loads(%r))\n" % json.dumps(question))
-    begin, tail, stage, step = time.monotonic(), [], "", 0
-    process = subprocess.Popen([online_tool(), "exec", "-s", ONLINE_NAME, "--timeout", "300", "-f", script], stdin=subprocess.DEVNULL,
-                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=dict(os.environ, PYTHONUNBUFFERED="1"))
-    keep_awake(process.pid)
+    begin, stage, step = time.monotonic(), "", 0
     try:
         with Loader("Connecting to the %s card" % card, quiet=terminal_works()) as loader:
-            for row in process.stdout:
-                row = row.decode("utf-8", "replace").strip()
-                if not row.startswith("LA:"):
-                    tail = tail[-5:] + [plain(row)[:200]] if row else tail
-                    continue
-                event = json.loads(row[3:])
+            for event in online_events(question):
                 new, stage = event["stage"] != stage, event["stage"]
-                if stage == "error":
-                    raise Problem("the picture couldn't be made online.\n  Details: " + plain(event["text"])[:300],
-                                  ("local-ai online stop", "Switch the card off, then try again"))
                 if stage == "download":
                     loader.text, loader.part = "Getting the picture model ready (first picture only)", event["part"] * 0.97
                 elif stage == "load":
@@ -2896,30 +3018,10 @@ def make_picture_online(prompt, width, height, seed, path, lms, pc):
                     loader.text = "Finishing the picture"
                 if new and stage != "done" and not terminal_works():
                     print("  %s..." % loader.text, flush=True)
-            process.wait()
-            if stage != "done":
-                raise Problem("the connection to Google Colab was lost.\n  Details: " + " | ".join(tail[-3:]),
-                              "Run the same command again.")
             spent = time.monotonic() - begin
             loader.text = "Downloading the picture"
-            partial = path[:-4] + ".unfinished.png"
-            text = online("download", "-s", ONLINE_NAME, "/content/local-ai/out.png", partial)[1]
-            try:
-                with open(partial, "rb") as f:
-                    good = f.read(8) == b"\x89PNG\r\n\x1a\n"
-            except OSError:
-                good = False
-            if not good:
-                if os.path.exists(partial):
-                    os.remove(partial)
-                raise Problem("the picture couldn't be downloaded.\n  Details: " + plain(text)[-250:], "Run the same command again.")
-            os.rename(partial, path)
+            copy_online("/content/local-ai/out.png", path)
     finally:
-        if process.poll() is None:      # stopped with Ctrl+C
-            process.terminate()
-            process.wait()
-        process.stdout.close()
-        os.remove(script)
         change_state(online_card=time.time())
     remember_time(key, spent)
     return spent

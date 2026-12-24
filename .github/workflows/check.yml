@@ -27,6 +27,8 @@ jobs:
           python-version: "3.12"
       - name: Simulated tests
         run: python tests/test_local_ai.py
+      - name: Simulated tests for colab image
+        run: python tests/test_colab_image.py
       - name: Get llama.cpp and a tiny model
         shell: bash
         env:
@@ -49,3 +51,4 @@ jobs:
         with:
           python-version: "3.8"
       - run: python tests/test_local_ai.py
+      - run: python tests/test_colab_image.py

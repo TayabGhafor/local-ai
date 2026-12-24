@@ -193,6 +193,8 @@ The picture appears in the Terminal and is saved in `Pictures/local-ai`. Afterwa
 
 **How long it takes:** On a laptop with an Intel i7-8665U and no graphics card, a small picture took about 11 minutes with the laptop plugged in. Start small, and make a bigger one once you like the result.
 
+**The easiest way:** type `colab image`. Describe your picture, choose the quality, style, person and number of pictures with the arrow keys, then press `m`. It uses a graphics card in your Google Colab account, so it's fast but not private. To switch the card off early, type `colab stop`.
+
 **Make it faster:** add `--online` to use a graphics card in your Google Colab account.
 
 ```bash

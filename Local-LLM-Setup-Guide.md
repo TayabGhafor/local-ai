@@ -150,6 +150,8 @@ The first command downloads a picture model (up to 9.9 GB) and adds `/image` to 
 
 Too slow? If you have Google Colab units, run `local-ai setup online`, then add `--online` when you make a picture. It's much faster, but your description and picture go through Google.
 
+For one screen with every choice, also run `python3 colab-image.py` in this folder. After that, type `colab image`.
+
 ---
 
 ## What speed to expect

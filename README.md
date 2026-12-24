@@ -190,6 +190,34 @@ Measured with an Intel i7-8665U laptop and Colab's T4 card. The first picture ta
 - **Rules:** [Colab's rules](https://research.google.com/colaboratory/faq.html) apply (no deepfakes, for example), and the model's [licence](https://huggingface.co/Qwen/Qwen-Image-2.1-Turbo/blob/main/LICENSE) allows only non-commercial research and evaluation.
 - Works on Linux and macOS with Python 3.12 or newer, not on Windows.
 
+### The `colab image` command
+
+`colab-image.py` is a separate script that does all of this from one screen. It starts the Google card in the background while you choose, then copies each picture to your computer as soon as it's finished. Install it once, from this folder:
+
+```bash
+python3 colab-image.py
+```
+
+Then:
+
+| Command | What it does |
+| --- | --- |
+| `colab image` | Choose the quality, style, person, light, shape and 1 to 8 pictures with the arrow keys |
+| `colab image "a red bicycle by a lake" --quality high --style anime --count 4 --yes` | The same without questions |
+| `colab status` | Shows whether the card is on and how many units are left |
+| `colab stop` | Switches the card off now |
+| `colab help` | Shows every choice |
+| `colab uninstall` | Removes the command and keeps your pictures |
+
+| Quality | Square size | Drawing time on an L4 card | On a T4 card |
+| --- | --- | --- | --- |
+| Draft | 512 x 512 | 8 seconds | 15 seconds |
+| Standard | 768 x 768 | about 15 seconds (estimate) | about 40 seconds (estimate) |
+| High | 1024 x 1024 | about 30 seconds (estimate) | 84 seconds |
+| Ultra | 1536 x 1536 | 80 to 90 seconds | about 4 minutes (estimate) |
+
+Google decides which card you get. The time shown improves as the command learns your real times. Everyone chosen under Person is drawn as an adult, and descriptions that mix sexual words with words for children are refused. Linux and macOS only (macOS is untested). `local-ai update` doesn't update this script: download the newest files and run `python3 colab-image.py` again.
+
 ## Choose a model for the job
 
 You can describe what you want instead of naming a model:

@@ -792,9 +792,10 @@ class Online(unittest.TestCase):
         self.assertTrue(os.path.isfile("x.png"))
         self.assertEqual([c[-1] for c in self.calls(w, "new")], ["L4", "T4"])
         with open("sent.py", encoding="utf-8") as f:        # what was sent is right, whatever was typed
-            sent, seen = f.read(), []
-        exec(sent.replace("\nlocal_ai_worker(json", "\nseen.append(json"), {"seen": seen})
-        asked = seen[0]
+            sent, seen = f.read().rstrip() + ")\n", []
+        exec(sent.replace("\nlocal_ai_follow(", "\nseen.append(("), {"seen": seen})
+        exec(seen[0][0].replace("\nlocal_ai_worker(json", "\nseen.append(json"), {"seen": seen})
+        asked = seen[1]
         self.assertEqual((asked["prompt"], asked["width"], asked["seed"], len(asked["sigmas"])), (text + ".", 1024, 4, 9))
         self.assertTrue(all("/main/" not in p["url"] and len(p["sha256"]) == 64 for p in asked["parts"]))
         w("image", "a dog", "--online")
