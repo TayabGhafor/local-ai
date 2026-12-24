@@ -1,0 +1,51 @@
+name: Check
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  real:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-latest, pattern: "llama-*-bin-ubuntu-x64.tar.gz"}
+          - {os: macos-latest, pattern: "llama-*-bin-macos-arm64.tar.gz"}
+          - {os: windows-latest, pattern: "llama-*-bin-win-cpu-x64.zip"}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Simulated tests
+        run: python tests/test_local_ai.py
+      - name: Get llama.cpp and a tiny model
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p apps models
+          tag=$(gh api "repos/ggml-org/llama.cpp/releases?per_page=30" --jq '[.[] | select(any(.assets[]; .name | test("-bin-win-cpu-x64.zip$")) and any(.assets[]; .name | test("-bin-macos-arm64.tar.gz$")))][0].tag_name')
+          gh release download "$tag" -R ggml-org/llama.cpp -p "${{ matrix.pattern }}" -D apps
+          cd apps && tar -xf llama-*.tar.gz 2>/dev/null || 7z x -y llama-*.zip > /dev/null
+          cd .. && curl -fsSL -o "models/Qwen3-0.6B-Q4_K_M.gguf" https://huggingface.co/unsloth/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q4_K_M.gguf
+      - name: Use every command for real
+        run: python tests/real_check.py apps "models/Qwen3-0.6B-Q4_K_M.gguf"
+
+  old-python:
+    name: Python 3.8
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.8"
+      - run: python tests/test_local_ai.py

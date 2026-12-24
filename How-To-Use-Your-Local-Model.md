@@ -1,0 +1,194 @@
+# How to use your local AI model
+
+Your model runs on your own computer. You can use it for chat in LM Studio or Ollama, or for working on code in OpenCode.
+
+To install a model or connect OpenCode, see `Local-LLM-Setup-Guide.md`.
+
+---
+
+## 1. Start the model
+
+Open a Terminal and run:
+
+```bash
+local-ai
+```
+
+It starts the model you used last and shows a menu. Wait for **"Ready"**, then open OpenCode. It's safe to run this twice.
+
+| Command | What it does |
+|---|---|
+| `local-ai` | Starts the last model and shows a menu |
+| `local-ai start` | Starts a model; choose from a list if you have several |
+| `local-ai start code` | Starts your best model for a job: `code`, `security`, `plan`, `images` or `quick` |
+| `local-ai stop` | Stops a model; choose one or `all` if several are running |
+| `local-ai clear-memory` | Stops every model and gives the memory back |
+| `local-ai status` | Shows what's running |
+| `local-ai health` | Checks everything and says how to fix problems |
+| `local-ai test` | Checks that the model answers |
+| `local-ai open-code status` | Checks that OpenCode is connected |
+| `local-ai open-code test` | Gets a real answer through OpenCode |
+| `local-ai enable background` | Starts the model each time you log in |
+| `local-ai guide` | Shows every command |
+
+### If you have more than one model
+
+1. Run `local-ai start` and choose a model.
+2. Wait for **"Ready"**. The old model is stopped first, so only one uses your memory.
+3. In OpenCode, choose the **same model**. Restart OpenCode if you don't see it.
+
+To keep two models running, use `local-ai start NAME --alongside`. It only works if both fit in memory.
+
+> **Always switch with `local-ai start` first.** If you only pick a different model inside OpenCode, your model app may load it alongside the first one and fill your memory.
+
+## 2. Choose where to use it
+
+| You want to | Use | Speed |
+|---|---|---|
+| Ask a question or paste in a bit of code | **LM Studio** chat | Short questions: under a minute or so |
+| Have it open and check files in your project | **OpenCode** | First reply: about 10 minutes without a graphics card. After that, often a few minutes or less |
+
+**Use LM Studio whenever you can.** It's much quicker because it doesn't send OpenCode's long instructions.
+
+## 3. Use it in LM Studio
+
+1. Open LM Studio, go to the chat section and start a new chat.
+2. Choose your model if it isn't already selected.
+3. Type your question and press Enter.
+
+Many models "think" before they answer, so a pause is normal.
+
+## 4. Use it in OpenCode
+
+1. Open OpenCode, then open the folder of an app **you own**.
+2. Choose your model. Its name ends in **(local)**.
+3. Choose a mode:
+   - **Plan** looks and suggests, but can't change your project files. **Start here.**
+   - **Build** can also change files, after asking you.
+4. Type a small, clear request.
+5. Wait. Without a graphics card, the first reply can take 10 minutes, so it isn't frozen.
+
+> **Check that the model name says "(local)"** before you type anything private. With other models, your chat and code may go over the internet.
+
+**Useful commands.** These come from the instructions for OpenCode's Terminal version. The desktop app may use buttons instead.
+
+| Type | What it does |
+|---|---|
+| `/models` | Choose a model |
+| `/agents` | Switch between Plan and Build |
+| `/new` | Start a fresh chat |
+| `@filename` | Point the model to a file, such as `@login.py` |
+| `/undo` | Undo your last message and the work that followed |
+
+`/undo` can only restore **files** if the project uses Git. Make a backup copy of your project first either way.
+
+## 5. Answer approval prompts safely
+
+OpenCode asks before the model runs a command, changes a file, leaves the project folder or goes online.
+
+| It asks to | What to do |
+|---|---|
+| Run `ls`, `git status` or `git diff` | Usually fine; these only look |
+| Change a file | Read the change first, then approve it once |
+| Install something or go online | Approve only if you asked for it |
+| Use `sudo`, `rm`, or `curl ... \| bash` | **Reject** |
+| Run anything you don't understand | **Reject**, then ask: "Explain that command in plain words" |
+
+- Approve **one time** only. Avoid "always allow".
+- If you reject something and it keeps trying other ways, **press stop**. One model did exactly that in testing.
+- Never start OpenCode with `--auto`, because it skips these prompts.
+
+## 6. Ask good questions
+
+Local models do best with **one small job at a time**. Tell it **which file**, **what to look for** and **how to answer**.
+
+| Instead of | Try |
+|---|---|
+| "Check my app for security" | "Read @login.py. List up to 3 security problems, with line numbers." |
+| "Fix everything" | "Fix only the first problem. Show me the change before editing." |
+
+### Security prompts to copy
+
+Change the file names to match your app.
+
+**Check a login page**
+
+```text
+Read @login.py. List up to 5 security problems. For each one give the line number, why it matters, and how to fix it. Do not change any files.
+```
+
+**Look for database attacks (SQL injection)**
+
+```text
+Read @database.py. Find any place where user input goes into a database query unsafely. Quote the exact line and show a safe version. Do not change any files.
+```
+
+**Look for exposed passwords and keys**
+
+```text
+Read @settings.py. Are any passwords, keys or debug settings exposed? Give line numbers only and do not repeat the secret itself.
+```
+
+**Check who can access what**
+
+```text
+Read @routes.py. List each page or endpoint and say whether it checks that the user is logged in and allowed to use it.
+```
+
+**Plan a safe test**
+
+```text
+Based on the first problem you found, give me steps to safely confirm it on my own local test copy, using fake data.
+```
+
+**Fix one problem**
+
+```text
+Fix only the problem on line 24 of @login.py. Keep the change as small as possible and explain it in plain words.
+```
+
+## 7. Double-check its answers
+
+The model can sound sure and still be wrong. For every problem it reports:
+
+1. Open the file and check that the line really exists and says what the model claims.
+2. Ask: "Quote the exact code that proves this."
+3. Test it on a **copy** of your app with fake data, never on the live version.
+4. For anything important, get a second opinion from a developer or a security tool.
+
+"No problems found" doesn't mean the app is safe.
+
+## 8. Keep it fast
+
+- **Keep the model loaded while you work.** Reloading it brings back the slow first reply.
+- **Start a new chat for each new job.** Long chats slow it down.
+- **Work with small files.** On most computers it can hold about 32,000 tokens (word pieces) at once, and OpenCode's instructions use about 13,000. For long files, ask about one section, such as `@login.py#1-200`.
+- **Close heavy apps** such as Chrome.
+- **Plug in your laptop** and stop it from going to sleep.
+
+## 9. Stop the model
+
+```bash
+local-ai stop
+```
+
+This gives the model's memory back to your computer. If several models are running, choose one or `all`. To stop everything at once, run `local-ai clear-memory`.
+
+## 10. Quick fixes
+
+| Problem | Try this |
+|---|---|
+| No reply for a long time | Run `local-ai status`. "Busy answering" means it's still working (LM Studio only) |
+| It repeats itself or goes off track | Press stop, start a new chat and ask for something smaller |
+| It forgets what you said earlier | The chat is too long. Start a new one with a short summary |
+| It claims something that isn't in your file | Ask it to quote the exact line. If it can't, ignore the claim |
+| OpenCode can't connect | Run `local-ai health` and follow the Fix lines |
+| The computer is very slow | Close other apps, or stop the model (Step 9) |
+
+## Golden rules
+
+1. Only test apps you own or have written permission to test.
+2. Check for "(local)" before sharing anything private.
+3. Start in Plan mode, and back up before using Build.
+4. Read every approval prompt.
+5. Check every answer yourself.
