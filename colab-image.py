@@ -356,7 +356,7 @@ class Progress:
         part = min(max(spent / (spent + left), 0), 0.99)
         full = int(part * 28)
         where = {"card": "starting the card", "model": "getting the model ready", "copy": "copying",
-                 "connect": "%d seconds" % (time.monotonic() - self.stage_begin)}.get(
+                 "connect": "Google is slow to answer, trying again" if time.monotonic() - self.stage_begin > 20 else "a few seconds"}.get(
             self.stage, "step %d of %d" % (min(self.step + 1, ai.STEPS), ai.STEPS))
         if self.count > 1 and self.stage in ("draw", "finish"):
             where = "picture %d of %d, %s" % (self.number, self.count, where)
@@ -520,7 +520,7 @@ def switch_off(quiet=False):
             raise Problem("you're not signed in to Google Colab.", ("colab login", "Sign in"))
         else:
             text = "No Google card is on"
-    ai.change_state(online_card=None)
+    ai.change_state(online_card=None, online_busy=None)
     if not quiet:
         ai.done(text)
 
@@ -649,7 +649,7 @@ def do_image(words, options):
     if not ai.set_up_online():
         return ai.cancelled()
     ai.OPTS["--online"] = True
-    helper, here = Helper(), person_here()
+    helper, here, drawing = Helper(), person_here(), False
     was_on = bool(ai.card_recent())
     if here:
         ai.box("\u273b COLAB IMAGE", [ai.IMAGE_NAME + ", on a graphics card in your Google Colab account", "Your descriptions and pictures go through Google"])
@@ -679,18 +679,20 @@ def do_image(words, options):
                 ai.change_state(colab_choices=chosen)
             count = int(chosen["count"])
             first = int(options["seed"]) if "seed" in options else random.randrange(1, 10 ** 6)
-            begin = time.monotonic()
+            begin, drawing = time.monotonic(), True
             try:
                 paths = make(description, chosen, range(first, first + count), helper, options.pop("output", None))
             except Problem as problem:
                 if not here:
                     raise
+                drawing = False
                 ai.show_problem(problem)
                 helper.stop()
                 if pick("What next?", {"Try again": "", "Finish": ""}) != "Try again":
                     return
                 helper.start()
                 continue
+            drawing = False
             options.pop("seed", None)
             was_on = True
             if here:
@@ -722,9 +724,12 @@ def do_image(words, options):
                 description = ask_description()
             repeat = again == "Make more like this"      # the same settings need no questions
     except (KeyboardInterrupt, EOFError):
-        if helper.stop() and not was_on:        # don't leave a half started card on
-            print()
+        if drawing or (helper.stop() and not was_on):       # pictures still waiting would go on using units
+            helper.stop()
+            print("\nStopping...")
             switch_off(quiet=True)
+            print("Stopped. The Google card is off, so it uses no more units.")
+            sys.exit(130)
         print("\nStopped. If the Google card is on, it switches itself off after %d minutes. To do it now: colab stop" % ai.ONLINE_IDLE)
         sys.exit(130)
     finally:

@@ -205,7 +205,7 @@ Then:
 | `colab image` | Choose the quality, style, person, light, shape and 1 to 8 pictures with the arrow keys |
 | `colab image "a red bicycle by a lake" --quality high --style anime --count 4 --yes` | The same without questions |
 | `colab status` | Shows whether the card is on and how many units are left |
-| `colab stop` | Switches the card off now |
+| `colab stop` | Switches the card off now. Ctrl+C while drawing also does this |
 | `colab help` | Shows every choice |
 | `colab uninstall` | Removes the command and keeps your pictures |
 
@@ -213,7 +213,7 @@ Then:
 | --- | --- | --- | --- |
 | Draft | 512 x 512 | 8 seconds | 15 seconds |
 | Standard | 768 x 768 | about 15 seconds (estimate) | about 40 seconds (estimate) |
-| High | 1024 x 1024 | about 30 seconds (estimate) | 84 seconds |
+| High | 1024 x 1024 | 33 seconds | 84 seconds |
 | Ultra | 1536 x 1536 | 80 to 90 seconds | about 4 minutes (estimate) |
 
 Google decides which card you get. The time shown improves as the command learns your real times. Everyone chosen under Person is drawn as an adult, and descriptions that mix sexual words with words for children are refused. Linux and macOS only (macOS is untested). `local-ai update` doesn't update this script: download the newest files and run `python3 colab-image.py` again.

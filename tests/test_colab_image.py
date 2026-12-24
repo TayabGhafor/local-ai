@@ -121,6 +121,18 @@ class ColabImage(unittest.TestCase):
             with self.assertRaisesRegex(self.ai.Problem, "1 of 2 pictures"):
                 self.m.make("a cat", dict(self.m.START), [1, 2], self.helper(), "cat.png")
 
+    def test_ctrl_c(self):
+        """Stopping while pictures are being drawn also switches the card off."""
+        calls = []
+
+        def stopped(*args):
+            raise KeyboardInterrupt
+        self.ai.set_up_online, self.m.make, self.m.Helper = lambda: True, stopped, lambda: self.helper()
+        self.m.switch_off = lambda quiet=False: calls.append("off")
+        with self.assertRaises(SystemExit):
+            self.run_main("image", "a", "fox", "--yes")
+        self.assertEqual(calls, ["off"])
+
     def test_loader(self):
         p = self.m.Progress(3, 60, card=40, model=100)
         self.assertAlmostEqual(p.left(), 40 + 100 + 180, delta=2)

@@ -2674,7 +2674,10 @@ def local_ai_worker(ask):
 while True:
     time.sleep(20)
     if time.time() - os.path.getmtime("%s/used") > %d:
-        urllib.request.urlopen(urllib.request.Request("http://" + os.environ["TBE_RUNTIME_ADDR"] + "/unassign", b""))
+        try:
+            urllib.request.urlopen(urllib.request.Request("http://" + os.environ["TBE_RUNTIME_ADDR"] + "/unassign", b""), timeout=30)
+        except Exception:
+            pass        # try again in 20 seconds
 """ % (home, ask["idle"]))
         subprocess.Popen([sys.executable, home + "/watch.py"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                          stderr=subprocess.DEVNULL, start_new_session=True)
@@ -2920,9 +2923,11 @@ def online_events(question):
     """Run the worker on our card. Gives back its reports one at a time, and connects again if the line goes quiet."""
     name, seen, tail = "%s-%d" % (time.strftime("%H%M%S"), random.randrange(10 ** 6)), 0, []
     worker = ONLINE_WORKER + "\nimport json\nlocal_ai_worker(json.loads(%r))\n" % json.dumps(question)
+    unfinished = read_state().get("online_busy")        # the last picture was stopped halfway, so the card may still be busy with it
+    change_state(online_busy=True)
     for attempt in range(5):
-        if attempt:
-            time.sleep(2)
+        if attempt or unfinished:
+            time.sleep(2 if attempt else 0)
             online("restart-kernel", "-s", ONLINE_NAME)     # ends the old connection; the drawing itself goes on
         handle, script = tempfile.mkstemp(suffix=".py")
         with os.fdopen(handle, "w", encoding="utf-8") as f:
@@ -2954,6 +2959,8 @@ def online_events(question):
                     continue
                 quiet, event = 20, json.loads(row[3:])
                 seen = event.get("n", seen)
+                if event["stage"] in ("error", "done"):
+                    change_state(online_busy=None)
                 if event["stage"] == "error":
                     raise Problem("the picture couldn't be made online.\n  Details: " + plain(event["text"])[:300],
                                   ("local-ai online stop", "Switch the card off, then try again"))
