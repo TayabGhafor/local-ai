@@ -26,6 +26,8 @@ python3 setup-local-ai.py     # Linux, macOS
 py setup-local-ai.py          # Windows
 ```
 
+The first time, it lists what it will change and asks you to type `yes`. It doesn't need administrator (root) rights, so don't use `sudo`. In a script, add `--yes` to accept.
+
 **3. Set everything up**
 
 ```bash

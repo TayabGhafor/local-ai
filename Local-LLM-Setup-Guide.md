@@ -88,7 +88,9 @@ Open a Terminal in the folder that holds `setup-local-ai.py`:
 | Linux, macOS | `python3 setup-local-ai.py` |
 | Windows | `py setup-local-ai.py` |
 
-It installs the `local-ai` command, then offers to do Steps 5 and 6 with you. If it tells you to open a new Terminal window, do that before you type `local-ai`.
+The first time, it lists what it will change. Read it, then type `yes` to accept. Any other answer changes nothing. It never needs your administrator password, so don't use `sudo`.
+
+It then installs the `local-ai` command and offers to do Steps 5 and 6 with you. If it tells you to open a new Terminal window, do that before you type `local-ai`.
 
 ## Step 5: Install the model
 

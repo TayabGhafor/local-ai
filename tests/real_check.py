@@ -37,7 +37,7 @@ def ai(*words, **more):
     return run([LAUNCHER] + list(words), **more)
 
 
-run([sys.executable, os.path.join(ROOT, "setup-local-ai.py")], ["The local-ai command is installed"])
+run([sys.executable, os.path.join(ROOT, "setup-local-ai.py"), "--yes"], ["The local-ai command is installed"])
 
 # Does a new Terminal window find the command?
 if WINDOWS:

@@ -18,6 +18,7 @@ import tempfile
 import threading
 import types
 import unittest
+import unittest.mock
 import zlib
 
 SCRIPT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "setup-local-ai.py")
@@ -762,6 +763,49 @@ class Loaders(unittest.TestCase):
         self.assertLess(len(loader.row(0)), 80)
         m.remember_time("picture:512x512", 100)
         self.assertGreater(m.picture_time(1024, 1024), 400)
+
+
+class Permission(unittest.TestCase):
+    def world(self):
+        w = World(self, models=[TINY])
+        w.m.is_installed, w.installs = lambda: False, []
+        w.m.install, w.m.welcome = lambda: w.installs.append(1), lambda *a: None
+        return w
+
+    def test_saying_no_changes_nothing(self):
+        for answer in ("", "n", "no", "what"):
+            w = self.world()
+            out, problem = w(answers=[answer])
+            self.assertEqual((problem, w.installs, w.m.read_state()), ("exit 1", [], {}))
+            self.assertIn("Nothing was changed", out)
+        w = self.world()
+        w("setup", "open-code", answers=["no"])
+        self.assertFalse(os.path.exists(w.m.CONFIG_DIR))
+
+    def test_asked_once(self):
+        w = self.world()
+        self.assertIn("NEEDS YOUR PERMISSION", w(answers=["yes"])[0])
+        out, _ = w("install", answers=[])
+        self.assertNotIn("PERMISSION", out)
+        self.assertEqual(len(w.installs), 2)
+
+    def test_without_a_person(self):
+        w = self.world()
+        self.assertIn("needs your permission", w("install")[1])
+        self.assertEqual(w.installs, [])
+        self.assertIsNone(w("install", "--yes")[1])
+        self.assertEqual(len(w.installs), 1)
+
+    def test_looking_needs_no_permission(self):
+        for command in ("guide", "list", "status", "--version"):
+            self.assertNotIn("PERMISSION", self.world()(command)[0])
+
+    def test_sudo(self):
+        w = self.world()
+        with unittest.mock.patch.dict(os.environ, SUDO_USER="someone"), \
+                unittest.mock.patch.object(os, "geteuid", lambda: 0, create=True):
+            self.assertIn("without sudo", w("install", "--yes")[1])
+        self.assertEqual(w.installs, [])
 
 
 class Update(unittest.TestCase):

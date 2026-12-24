@@ -39,8 +39,9 @@ import urllib.request
 import zipfile
 import zlib
 
-VERSION = "1.2.0"
-WHATS_NEW = ["local-ai run opens a chat or the picture maker, depending on the model",
+VERSION = "1.2.1"
+WHATS_NEW = ["The first time, it shows what it will change and asks for your permission",
+             "local-ai run opens a chat or the picture maker, depending on the model",
              "local-ai image makes pictures on your own computer and shows them in the Terminal",
              "Loaders show the time so far, and the time left when it's known"]
 REPO = "TayabGhafor/local-ai"      # where updates come from
@@ -1690,6 +1691,40 @@ def is_installed():
     return MARKER in read_text(launcher_path()) and os.path.isfile(script_path())
 
 
+# Commands that only look, so they don't need permission first.
+ONLY_LOOKS = ("list", "recommend", "health", "status", "test", "open-code-status", "menu", "uninstall")
+
+
+def get_permission():
+    """The first time, show what local-ai changes and ask the person to accept. Never asks for administrator rights."""
+    if os.environ.get("SUDO_USER") and hasattr(os, "geteuid") and os.geteuid() == 0:
+        raise Problem("please run this without sudo.", "local-ai doesn't need administrator rights. With sudo it would "
+                      "be set up for the wrong user.", "Run the same command again without the word sudo.")
+    if is_installed() or read_state().get("accepted"):
+        return
+    box("LOCAL AI NEEDS YOUR PERMISSION", ["Please read this before the first setup"])
+    print("\nIf you accept, local-ai can do these things in your own user account:\n")
+    for text in ("Install the local-ai command in: " + INSTALL_DIR,
+                 "Add that command to your PATH, so the Terminal can find it",
+                 "Start and stop your model apps (LM Studio, Ollama, llama.cpp) and install models in them",
+                 "Change OpenCode's settings, with a backup first",
+                 "Download the picture model or start at login, but only if you ask for it"):
+        print("  %s %s" % (mark("ok"), text))
+    print("\nIt will not:\n")
+    for text in ("Ask for your administrator (root) password, or change your operating system",
+                 "Delete your model files or documents",
+                 "Send your chats or pictures anywhere"):
+        print("  %s %s" % (mark("fail"), text))
+    print()
+    if interactive():
+        if ask("Do you accept? Type yes to continue: ").lower() not in ("y", "yes"):
+            print("\nNothing was changed. Run this again if you change your mind.")
+            sys.exit(1)
+    elif "--yes" not in OPTS:
+        raise Problem("local-ai needs your permission first.", "Run this in a Terminal window and type yes, or add --yes to accept.")
+    change_state(accepted=time.strftime("%Y-%m-%d"))
+
+
 def install():
     """Copy this script to a permanent place and create the local-ai command."""
     launcher, old = launcher_path(), read_text(launcher_path())
@@ -1734,6 +1769,7 @@ def uninstall():
     if interactive() and not yes("Remove the local-ai command? Your models and settings are kept."):
         cancelled()
         return
+    change_state(accepted=None)     # ask again if it's ever installed again
     background(False)
     windows_path(False) if SYSTEM == "Windows" else unix_path(False)
     os.remove(script_path())
@@ -3498,6 +3534,8 @@ def execute(command, rest, pc=None, ports=None):
     if rest and command not in TAKES_WORDS:
         raise Problem("this command doesn't take extra words: " + rest,
                       ("local-ai help " + command, "See how to use it"))
+    if command not in ONLY_LOOKS:
+        get_permission()
     if command == "install":
         return install()
     if command == "uninstall":
@@ -3556,6 +3594,7 @@ def main():
         return execute(command, " ".join(rest), None, ports)
     if is_installed() and os.path.realpath(__file__) == os.path.realpath(script_path()):
         return power_up(look_at_computer(quiet=True), ports)
+    get_permission()
     install()
     print()
     welcome(look_at_computer(), ports)
