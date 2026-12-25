@@ -53,7 +53,7 @@ Restart OpenCode and choose the model whose name ends in **(local)**.
 | `local-ai image` | Makes a picture from your description |
 | `local-ai image --online` | Makes it much faster with a Google graphics card. [Not private](#faster-pictures-with-google-colab) |
 | `local-ai online stop` | Switches that Google card off |
-| `local-ai clear-memory` | Stops every model and gives the memory back |
+| `local-ai clear-memory` | Shows how much memory your models use, stops them all, and shows the free memory before and after |
 
 ### Set up
 
@@ -115,6 +115,13 @@ How to fix it
 Slow commands show a loader with the time so far. Once `local-ai` has seen how long something takes on your computer, it also shows the time left and when it should be ready.
 
 If you mistype a command, it suggests the closest one.
+
+While a command works, a moving line shows what it's doing, the time so far and, when it can be estimated, the time left:
+
+```text
+  ✳ Loading lfm2.5-24b-a2b-uncensored… (0:02, about 0:10 left, Ctrl+C to stop)
+    ███░░░░░░░░░░░░░░░░░░░░░  15%  ready around 18:20
+```
 
 ### Updates
 

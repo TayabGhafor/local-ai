@@ -40,8 +40,10 @@ import urllib.request
 import zipfile
 import zlib
 
-VERSION = "1.4.0"
-WHATS_NEW = ["local-ai delete removes a model and all its files for good, after a clear warning",
+VERSION = "1.5.0"
+WHATS_NEW = ["Every command that takes a moment now shows a moving loader with the time",
+             "local-ai clear-memory shows what it will clear, and how much memory is free before and after",
+             "local-ai delete removes a model and all its files for good, after a clear warning",
              "colab image lets you choose the Google card: automatic, L4 or T4",
              "Online pictures carry on by themselves if the connection to Google drops",
              "It works with the new colab image command, which is a separate script: colab-image.py"]
@@ -130,7 +132,8 @@ COMMANDS = {
     "online-stop": ("Every day", "online stop", "Switch off the Google graphics card",
                     "Only switches off the card that local-ai started. It also switches itself off after 10 minutes without a picture."),
     "clear-memory": ("Every day", "clear-memory", "Stop every model and give the memory back",
-                     "Unloads all models from LM Studio, Ollama and llama.cpp, and stops the model servers it can.\n"
+                     "Shows how much memory each model uses, unloads them all from LM Studio, Ollama and llama.cpp, and stops\n"
+                     "the model servers it can. Then it shows how much memory is free, before and after.\n"
                      "Your downloaded model files are kept."),
     "llm-setup": ("Set up", "llm-setup [FILE]", "Install a model file you downloaded (.gguf)",
                   "  local-ai llm-setup                          choose from the files it finds, or paste a path\n"
@@ -313,16 +316,22 @@ def remember_time(key, seconds):
 
 
 class Loader:
-    """Shows that something is happening, the time so far, and the time left when that's known."""
+    """A moving line that shows something is happening, the time so far, and the time left when that's known."""
+    STAR = "\u00b7\u2722\u2733\u2736\u273b\u273d\u273b\u2736\u2733\u2722"
+    THINKING = ("Thinking", "Pondering", "Reading your words", "Reasoning", "Working it out", "Considering", "Putting it together")
+    current = None      # the loader on the screen now; there's never more than one
 
-    def __init__(self, text, key=None, guess=None, quiet=False):
-        self.text, self.key, self.quiet = text, key, quiet
+    def __init__(self, text, key=None, guess=None, quiet=False, words=(), delay=0.1):
+        self.text, self.key, self.quiet, self.words, self.delay = text, key, quiet, words, delay
         self.guess = guess or usual_time(key)       # expected seconds in total
         self.part = None                            # how much is done, from 0 to 1
         self.left = None                            # seconds left, if something better than a guess is known
+        self.count = 0                              # tokens the model has written so far
         self.finished, self.thread, self.begin = threading.Event(), None, time.monotonic()
+        self.height, self.lock = 0, threading.RLock()
 
-    def row(self, tick):
+    def rows(self, tick, colour=False):
+        """The lines to show: what's happening with the time, then a bar if it's known how far along it is."""
         spent = time.monotonic() - self.begin
         part, left = self.part, self.left
         if left is None and part and part > 0.02:
@@ -330,36 +339,59 @@ class Loader:
         if left is None and self.guess:
             left = self.guess - spent
             part = min(spent / self.guess, 0.97) if part is None else part
-        wheel = "\u280b\u2819\u2839\u2838\u283c\u2834\u2826\u2827\u2807\u280f" if can_show("\u280b\u2588\u2591") else "|/-\\"
-        pieces = [" " * 2 + wheel[tick % len(wheel)] + " " + self.text]
-        if part is not None:
-            full, empty = ("\u2588", "\u2591") if len(wheel) > 4 else ("#", ".")
-            done_part = int(min(max(part, 0), 1) * 16)
-            pieces.append("%s%s %3d%%" % (full * done_part, empty * (16 - done_part), int(part * 100)))
-        pieces.append(clock(spent) + " so far")
+        modern, room = can_show(self.STAR + "\u2588\u2591\u2026"), shutil.get_terminal_size((80, 24)).columns - 1
+        star = self.STAR[tick % len(self.STAR)] if modern else "|/-\\"[tick % 4]
+        text = self.words[int(spent / 4) % len(self.words)] if self.words else self.text
+        text = text[:max(room - 6, 1)] + ("\u2026" if modern else "...")
+        times = clock(spent)
         if left is not None:
-            pieces.append("about %s left, ready around %s" % (clock(left), time.strftime("%H:%M", time.localtime(
-                time.time() + left))) if left >= 1 else "almost done")
-        room, text = shutil.get_terminal_size((80, 24)).columns - 1, ""
-        for piece in pieces:        # leave out what doesn't fit
-            if text and len(text) + 2 + len(piece) > room:
-                short = piece.split(", ")[0]
-                text += "  " + short if len(text) + 2 + len(short) <= room else ""
-                break
-            text += ("  " if text else "") + piece
-        return text[:room]
+            late = self.guess and left < -max(self.guess * 0.2, 2)
+            times += ", about %s left" % clock(left) if left >= 1 else ", longer than usual" if late else ", almost done"
+        if self.count:
+            times += ", %s tokens" % format(self.count, ",")
+        detail = next((d for d in ("(%s, Ctrl+C to stop)" % times, "(%s)" % times, "") if len(text) + len(d) + 5 <= room), "")
+        if colour:      # a light moves across the words
+            shine = tick % (len(text) + 14)
+            text = "".join("\033[38;5;%dm%s" % (223 if abs(i - shine) < 3 else 209, c) for i, c in enumerate(text)) + "\033[0m"
+            star, detail = "\033[38;5;209m%s\033[0m" % star, paint(detail, "grey") if detail else ""
+        lines = ["  %s %s %s" % (star, text, detail)]
+        if part is not None:
+            full, empty = ("\u2588", "\u2591") if modern else ("#", ".")
+            done_part = int(min(max(part, 0), 1) * 24)
+            bar, rest = full * done_part, empty * (24 - done_part)
+            after = " %3d%%" % int(part * 100)
+            if left is not None and left >= 1:
+                after += "  ready around " + time.strftime("%H:%M", time.localtime(time.time() + left))
+            if 4 + 24 + len(after) <= room:
+                lines.append("    " + ("\033[38;5;209m%s\033[0m%s%s" % (bar, paint(rest, "grey"), paint(after, "grey")) if colour
+                                       else bar + rest + after))
+        return lines
+
+    def clear(self):
+        """Take the loader off the screen."""
+        with self.lock:
+            if self.height:
+                sys.stdout.write("\r\033[%sJ\033[?25h" % ("%dA\033[" % (self.height - 1) if self.height > 1 else ""))
+                sys.stdout.flush()
+            self.height = 0
 
     def spin(self):
-        tick = 0
-        while not self.finished.wait(0.12):
-            sys.stdout.write("\r\033[K" + self.row(tick))
-            sys.stdout.flush()
+        tick, colour = 0, colours_work()
+        while not self.finished.wait(0.1 if tick else self.delay):
+            with self.lock:
+                lines = self.rows(tick, colour)
+                up = "\033[%dA" % (self.height - 1) if self.height > 1 else ""
+                sys.stdout.write("\033[?25l\r" + up + "\n".join("\033[2K" + x for x in lines) + "\033[J")
+                sys.stdout.flush()
+                self.height = len(lines)
             tick += 1
 
     def __enter__(self):
         self.begin = time.monotonic()
-        if terminal_works():
-            sys.stdout.write("\033[?25l")       # hide the cursor
+        if Loader.current or threading.current_thread() is not threading.main_thread():
+            self.quiet = True       # another loader is already moving
+        elif terminal_works():
+            Loader.current = self
             self.thread = threading.Thread(target=self.spin, daemon=True)
             self.thread.start()
         elif not self.quiet:
@@ -371,13 +403,18 @@ class Loader:
         if self.thread:
             self.finished.set()
             self.thread.join()
-            sys.stdout.write("\r\033[K\033[?25h")
-            sys.stdout.flush()
+            self.clear()
+            Loader.current = None
             if kind is None and not self.quiet:
                 print("  %s %s  %s" % (mark("ok"), self.text, paint("(%s)" % in_words(spent), "grey")))
         if kind is None and self.key and spent >= 1:
             remember_time(self.key, spent)
         return False
+
+
+def waiting(text):
+    """A loader for anything that turns out to take a moment. It leaves nothing behind."""
+    return Loader(text, quiet=True, delay=0.2)
 
 
 def done(text):
@@ -390,7 +427,9 @@ def note(text):
 
 def say(text):
     """Print a line, even while a loader is moving."""
-    print(("\r\033[K" if terminal_works() else "") + text)
+    if Loader.current:
+        Loader.current.clear()
+    print(text)
 
 
 def show_problem(problem):
@@ -438,8 +477,23 @@ TIP_CLOSE = "Close other apps to free some memory, then try again."
 
 # ---------- helpers ----------
 
+def waiting_text(cmd):
+    """What to show while a program runs."""
+    name = re.sub(r"\.exe$", "", os.path.basename(cmd[0]).lower())
+    if name == "lms":
+        return {"load": "Working out how much memory it needs", "ps": "Checking what's running", "ls": "Looking at your models",
+                "unload": "Giving the memory back", "server": "Talking to LM Studio"}.get(cmd[1] if len(cmd) > 1 else "", "Talking to LM Studio")
+    return {"opencode": "Checking OpenCode", "colab": "Asking Google", "ollama": "Talking to Ollama", "nvidia-smi": "Looking at your graphics card",
+            "powershell": "Looking at your computer"}.get(name, "Working")
+
+
 def run(cmd, timeout=60):
     """Run a program. Returns (worked, normal output, all output)."""
+    with waiting(waiting_text(cmd)):
+        return run_quietly(cmd, timeout)
+
+
+def run_quietly(cmd, timeout):
     extra = {"creationflags": 0x08000000} if SYSTEM == "Windows" else {}  # no pop-up window
     try:
         r = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -451,6 +505,11 @@ def run(cmd, timeout=60):
 
 def get_json(url, body=None, timeout=5):
     """Talk to a server on this computer, ignoring any proxy. Returns None if it doesn't answer."""
+    with waiting("Waiting for the model" if body and "messages" in body else "Checking your model apps"):
+        return get_json_quietly(url, body, timeout)
+
+
+def get_json_quietly(url, body, timeout):
     data = json.dumps(body).encode() if body is not None else None
     req = urllib.request.Request(url, data, {"Content-Type": "application/json"})
     try:
@@ -678,9 +737,21 @@ def app_name(m):
 
 
 def find_models(pc, ports, quiet=False):
-    tell = (lambda *a: None) if quiet else print
+    rows = []
+    with Loader("Looking for your models", quiet=True):
+        found = search_models(pc, ports, rows)
     if not quiet:
         heading("Looking for models")
+    for text, important in rows:
+        if important or not quiet:
+            print(text)
+    return found
+
+
+def search_models(pc, ports, rows):
+    """Returns (models, lms). Adds lines for the person to rows, as (text, important)."""
+    def tell(text):
+        rows.append((text, False))
     models, lms = [], find_lms()
     if lms:
         try:
@@ -693,7 +764,7 @@ def find_models(pc, ports, quiet=False):
             tell("  LM Studio:  %d found" % len(found))
             models += found
         except Problem as e:
-            say("  LM Studio:  " + str(e))
+            rows.append(("  LM Studio:  " + str(e), True))
             lms = None
     else:
         tell("  LM Studio:  not installed, or never opened")
@@ -3166,7 +3237,7 @@ def do_chat(m, pc, lms):
         messages.append({"role": "user", "content": typed})
         while len(messages) > 1 and sum(len(x["content"]) for x in messages) > room:
             messages = messages[2:]     # forget the oldest question and answer
-        begin, first, answer, count, loader = time.time(), None, "", None, Loader("Thinking", quiet=True)
+        begin, first, answer, count, loader = time.time(), None, "", None, Loader("Thinking", quiet=True, words=Loader.THINKING)
         loader.__enter__()
         try:
             for kind, value in stream_chat(m, messages):
@@ -3174,6 +3245,8 @@ def do_chat(m, pc, lms):
                     count = value.get("completion_tokens")
                 else:
                     first = first or time.time()        # when the first word or thought arrived
+                    if loader:
+                        loader.count += 1
                 if kind == "text":
                     if loader:
                         loader.__exit__(None, None, None)
@@ -3344,14 +3417,100 @@ def do_stop(pc, models, lms, words):
         ("local-ai start", "Start a model again")])
 
 
+def model_paths(models, lms):
+    """The files of the models in LM Studio and llama.cpp."""
+    paths = [f.get("path", "") for f in (read_state().get("files") or {}).values()]
+    for m in models:
+        if m["app"] == "lmstudio" and lms:
+            try:
+                paths += lmstudio_files(m, lms)
+            except (Problem, OSError):
+                continue
+    return [p for p in paths if p.lower().endswith((".gguf", ".safetensors")) and os.path.isfile(p)]
+
+
+def kept_in_memory(paths):
+    """Linux keeps files it has read in memory, even after the model is stopped. Returns how many bytes."""
+    if SYSTEM != "Linux":
+        return 0
+    total = 0
+    try:
+        libc, page = ctypes.CDLL(None, use_errno=True), os.sysconf("SC_PAGE_SIZE")
+        libc.mmap.restype = ctypes.c_void_p
+        libc.mmap.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_long]
+        libc.munmap.argtypes = [ctypes.c_void_p, ctypes.c_size_t]
+        libc.mincore.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_char_p]
+        for path in paths:
+            with open(path, "rb") as f:
+                size = os.path.getsize(path)
+                place = libc.mmap(None, size, 1, 1, f.fileno(), 0) if size else None        # look, but read nothing
+                if place in (None, ctypes.c_void_p(-1).value):
+                    continue
+                pages = ctypes.create_string_buffer((size + page - 1) // page)
+                if libc.mincore(place, size, pages) == 0:
+                    total += pages.raw.count(b"\1") * page
+                libc.munmap(place, size)
+    except (OSError, AttributeError, ValueError):
+        pass
+    return total
+
+
+def let_go(paths):
+    """Ask Linux to forget these files. They stay on the disk."""
+    for path in paths if hasattr(os, "posix_fadvise") else []:
+        with contextlib.suppress(OSError):
+            with open(path, "rb") as f:
+                os.posix_fadvise(f.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)
+
+
+def empty_memory():
+    """Memory that nothing uses at all, or None if this system doesn't say."""
+    if SYSTEM != "Linux":
+        return free_memory()
+    found = re.search(r"MemFree:\s*(\d+)", read_text("/proc/meminfo"))
+    return int(found.group(1)) * 1024 if found else None
+
+
 def do_clear_memory(pc, models, lms, words):
     active = running(lms)
     sizes = {(m["app"], m["id"]): m["size"] for m in models}
-    print()
+    paths = model_paths(models, lms)
+    held = [(x, sizes.get((x["app"], x["id"]), 0)) for x in active]
+    in_apps = sum(size for _, size in held)
+    # Files of running models are counted as part of those models.
+    left_over = max(kept_in_memory(paths) - sum(size for x, size in held if x["app"] != "ollama"), 0)
+    left_over = left_over if left_over > GB / 10 else 0
+    before, total = empty_memory(), total_memory()
+
+    heading("Memory to clear")
+    rows = [(x["id"], size, "running in %s%s" % (MANAGED[x["app"]], ", busy answering" if x["busy"] else "")) for x, size in held]
+    rows += [("Left behind by stopped models", left_over, "kept by Linux")] if left_over else []
+    wide = max([len(name) for name, _, _ in rows] + [5])
+    for name, size, about in rows:
+        print("  %s  %s  %s" % (name.ljust(wide), ("%5.1f GB" % (size / GB)) if size else " unknown", paint(about, "grey")))
+    if len(rows) > 1:
+        print("  %s  %5.1f GB" % (paint("Total".ljust(wide), "bold"), (in_apps + left_over) / GB))
+    if not rows:
+        print("  Nothing. No models are loaded.")
+    if active:
+        print()
     stop_items(active, lms)
-    freed = sum(sizes.get((x["app"], x["id"]), 0) for x in active)
+    if rows and paths:
+        with waiting("Giving the memory back"):
+            for _ in range(6):      # the model's program can need a moment to close
+                let_go(paths)
+                if kept_in_memory(paths) < GB / 10:
+                    break
+                time.sleep(0.5)
     done("Memory cleared: %s" % ("%d model%s unloaded, about %.1f GB given back" % (
-        len(active), "" if len(active) == 1 else "s", freed / GB) if active else "no models were loaded"))
+        len(active), "" if len(active) == 1 else "s", (in_apps + left_over) / GB) if active else
+        "about %.1f GB given back" % (left_over / GB) if left_over else "no models were loaded"))
+    after = empty_memory()
+    if rows and before and after and total:
+        full, empty = ("\u2588", "\u2591") if can_show("\u2588\u2591") else ("#", ".")
+        for name, value in (("Before", before), ("Now", after)):
+            part = int(min(value / total, 1) * 24 + 0.5)
+            print("  %-7s %s%s  %.1f GB free" % (name, paint(full * part, "green"), paint(empty * (24 - part), "grey"), value / GB))
     others = sorted({"port %d" % m["port"] for m in models if m["app"] not in MANAGED})
     if others:
         print("Models in other apps (%s) must be closed in those apps." % ", ".join(others))
@@ -3555,7 +3714,8 @@ def do_delete(pc, models, lms, words):
     if others:
         note("Left alone, because they belong to other apps: " + ", ".join(m["id"] for m in others))
 
-    originals = downloaded_originals(paths)
+    with waiting("Looking for the files you downloaded"):
+        originals = downloaded_originals(paths)
     if originals:
         heading("The file you downloaded is still here too")
         for path in originals:
@@ -3645,8 +3805,8 @@ def do_llm_setup(pc, models, lms, words):
         known = {os.path.basename(f.get("path", "")).lower() for f in (read_state().get("files") or {}).values()}
         if lms:
             known |= {os.path.basename((x.get("path") or "").replace("\\", "/")).lower() for x in lms_json(lms, "ls")}
-        print("  Looking in Downloads, Desktop, Documents and this folder...", flush=True)
-        files = find_files(pc, known)
+        with Loader("Looking in Downloads, Desktop, Documents and this folder"):
+            files = find_files(pc, known)
         best = best_for(files, "code", pc)
         for i, f in enumerate(files, 1):
             print("  %d. %s\n       %.1f GB, %s%s%s" % (i, f["parts"][0], f["size"] / GB, good_at(f),
@@ -3785,7 +3945,7 @@ def do_test(pc, models, lms, words):
 
     def chat(text, **more):
         begin, what = time.time(), "Checking its tools" if more else "Asking it a question"
-        with Loader(what, "test:%s:%s" % (m["id"], "tools" if more else "answer"), quiet=terminal_works()):
+        with Loader(what, "test:%s:%s" % (m["id"], "tools" if more else "answer"), quiet=terminal_works(), words=Loader.THINKING if not more else ()):
             reply = get_json(server_url(m["port"]) + "/v1/chat/completions", dict(
                 {"model": m["id"], "messages": [{"role": "user", "content": text}], "max_tokens": 1500}, **more), 900)
         try:
@@ -4056,7 +4216,7 @@ def do_open_code_test(pc, models, lms, words):
     with tempfile.TemporaryDirectory() as folder:
         extra = {"creationflags": 0x08000000} if SYSTEM == "Windows" else {}
         try:
-            with Loader("Waiting for the answer", "opencode:" + m["id"]):
+            with Loader("Waiting for the answer", "opencode:" + m["id"], words=Loader.THINKING):
                 r = subprocess.run([program, "--standalone", "run", "--archived", "--format", "json", "--title", "local-ai test",
                                     "--model", "%s/%s" % (m["app"], m["id"]),
                                     "Reply with only this word and nothing else: " + word], cwd=folder, timeout=2400,
@@ -4335,8 +4495,7 @@ def execute(command, rest, pc=None, ports=None):
     if command in ("list", "setup"):
         models, lms = find_models(pc, ports)
     else:
-        with Loader("Checking your models", quiet=True) if terminal_works() else contextlib.suppress():
-            models, lms = find_models(pc, ports, quiet=True)
+        models, lms = find_models(pc, ports, quiet=True)
     if not models and command not in WITHOUT_MODELS:
         raise Problem("no models found.", "Download a .gguf model file, for example from https://huggingface.co/models",
                       TIP_INSTALL)

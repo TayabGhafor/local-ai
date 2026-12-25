@@ -22,7 +22,7 @@ import tempfile
 import threading
 import time
 
-VERSION = "1.1.1"
+VERSION = "1.1.2"
 HERE = os.path.dirname(os.path.realpath(__file__))
 OWNER = "colab-image launcher"      # marks the file this script created
 
@@ -384,7 +384,11 @@ class Progress:
                 self.area.clear()
             print(text, flush=True)
 
+    def clear(self):
+        self.area.clear()
+
     def __enter__(self):
+        ai.Loader.current = self        # so local-ai doesn't show a second loader
         if self.fancy:
             self.thread = threading.Thread(target=self.spin, daemon=True)
             self.thread.start()
@@ -395,6 +399,7 @@ class Progress:
         if self.thread:
             self.thread.join()
             self.area.clear()
+        ai.Loader.current = None
         return False
 
 

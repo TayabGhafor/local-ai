@@ -25,7 +25,7 @@ It starts the model you used last and shows a menu. Wait for **"Ready"**, then o
 | `local-ai image` | Makes a picture from your description |
 | `local-ai image --online` | Makes it much faster with a Google graphics card, but not privately |
 | `local-ai stop` | Stops a model; choose one or `all` if several are running |
-| `local-ai clear-memory` | Stops every model and gives the memory back |
+| `local-ai clear-memory` | Shows how much memory your models use, stops them all, and gives it back |
 | `local-ai status` | Shows what's running |
 | `local-ai health` | Checks everything and says how to fix problems |
 | `local-ai test` | Checks that the model answers |

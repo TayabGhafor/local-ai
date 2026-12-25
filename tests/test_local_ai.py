@@ -906,10 +906,65 @@ class Loaders(unittest.TestCase):
         m.remember_time("a", 40)
         self.assertEqual(m.usual_time("a"), 30)
         loader = m.Loader("Working", "a")
-        self.assertIn("0:30 left", loader.row(0))
-        self.assertLess(len(loader.row(0)), 80)
+        self.assertIn("0:30 left", loader.rows(0)[0])
+        self.assertIn("ready around", loader.rows(0)[1])
+        self.assertTrue(all(len(x) < 80 for x in loader.rows(0)))
+        self.assertEqual(len(m.Loader("Unknown").rows(0)), 1)       # no bar without an estimate
+        loader.begin -= 31
+        self.assertIn("almost done", loader.rows(0)[0])
+        loader.begin -= 20
+        loader.count = 1200
+        self.assertIn("longer than usual, 1,200 tokens", loader.rows(0)[0])
+        long = m.Loader("x" * 200, guess=9)
+        self.assertTrue(all(len(x) < 80 for x in long.rows(5)))
         m.remember_time("picture:512x512", 100)
         self.assertGreater(m.picture_time(1024, 1024), 400)
+
+
+    def test_one_at_a_time(self):
+        """A loader inside another one stays quiet, and the screen is clean afterwards."""
+        m, out = World(self).m, io.StringIO()
+        m.terminal_works = lambda: True
+        with contextlib.redirect_stdout(out):
+            with m.Loader("Outer") as outer:
+                with m.Loader("Inner"):
+                    m.time.sleep(0.4)
+                    self.assertIs(m.Loader.current, outer)
+                m.say("a message")
+            self.assertIsNone(m.Loader.current)
+            with self.assertRaises(m.Problem):
+                with m.Loader("Broken"):
+                    m.time.sleep(0.2)
+                    raise m.Problem("no")
+            self.assertIsNone(m.Loader.current)
+        text = out.getvalue()
+        self.assertNotIn("Inner", text)
+        self.assertIn("a message\n", text)
+        self.assertNotIn("Broken  ", text.rsplit("\033[J", 1)[1])
+        self.assertTrue(text.endswith("\033[?25h"))        # the cursor is back
+
+    def test_clear_memory(self):
+        w = World(self, loaded=["tiny-1b", "gemma-4-e4b"])
+        out = w("clear-memory")[0]
+        for words in ("Memory to clear", "tiny-1b", "5.0 GB", "Total", "6.0 GB", "2 models unloaded"):
+            self.assertIn(words, out)
+        self.assertLess(out.index("Total"), out.index("Stopped"))
+        self.assertEqual(w.running, [])
+        self.assertIn("No models are loaded", w("clear-memory")[0])
+
+    @unittest.skipUnless(platform.system() == "Linux", "Linux only")
+    def test_kept_files(self):
+        w = World(self)
+        path = os.path.join(os.path.dirname(SCRIPT), ".test-kept.gguf")     # needs a real disk
+        self.addCleanup(os.remove, path)
+        with open(path, "wb") as f:
+            f.write(b"x" * 5000000)
+            f.flush()
+            os.fsync(f.fileno())
+        self.assertGreater(w.m.kept_in_memory([path]), 4000000)
+        w.m.let_go([path])
+        self.assertLess(w.m.kept_in_memory([path]), 1000000)
+        self.assertEqual(os.path.getsize(path), 5000000)
 
 
 class Permission(unittest.TestCase):
