@@ -142,6 +142,7 @@ class World:
         m.HOME, m.DATA_DIR = self.home, os.path.join(self.home, "data")
         m.CONFIG_DIR = os.path.join(self.home, "opencode")
         m.IMAGE_DIR = os.path.join(self.home, "images")
+        m.CONTINUE_DIR, m.PROGRAM_DIRS = os.path.join(self.home, ".continue"), ()
         self.settings_file = os.path.join(m.CONFIG_DIR, name)
         m.LMS_PORT, m.OLLAMA_PORT, m.LLAMA_PORT, other_port = [free_port() for _ in range(4)]
         self.other_port, m.OTHER_PORTS = other_port, {other_port: "llama.cpp"}
@@ -207,6 +208,12 @@ class World:
             self.loaded.append({"type": "llm", "identifier": cmd[2], "modelKey": cmd[2], "contextLength": size,
                                 "status": "idle"})
             return ok()
+        if cmd[1].endswith("install-extension"):
+            home = {"code": ".vscode", "cursor": ".cursor"}[os.path.basename(cmd[0]).split(".")[0]]
+            if home in self.fail:
+                return False, "", "noise\ngetaddrinfo ENOTFOUND"
+            self.add_ons(home, ["other.thing"] + ([cmd[2]] if cmd[1] == "--install-extension" else []))
+            return ok()
         if "--version" in cmd:
             return ok(self.version)
         if "nvidia-smi" in text and self.vram:
@@ -237,6 +244,12 @@ class World:
         finally:
             sys.argv = old
         return out.getvalue(), problem
+
+    def add_ons(self, home, names):
+        path = os.path.join(self.home, home, "extensions", "extensions.json")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump([{"identifier": {"id": n.lower()}} for n in names], f)
 
     @property
     def running(self):
@@ -456,7 +469,7 @@ class StartAndStop(unittest.TestCase):
         w.m.script_path = lambda: SCRIPT
         self.assertIn("Ready", w()[0])
         self.assertIn("Running: tiny-1b", w()[0])
-        self.assertIn("Model apps", w(answers=["15"])[0])
+        self.assertIn("Model apps", w(answers=["16"])[0])
 
     def test_opencode_untouched_until_set_up(self):
         w = World(self)
@@ -1161,6 +1174,92 @@ class Delete(unittest.TestCase):
             raise PermissionError(13, "in use")
         w.m.os.remove = locked
         self.assertIn("in use", w("delete", "tiny", answers=["delete"])[1])
+
+
+class Editors(unittest.TestCase):
+    def world(self, *args, apps=("code", "cursor"), **more):
+        w = World(self, *args, apps=apps, **more)
+        w.m.shutil.which = lambda n: "/bin/" + n if n in apps else None
+        return w
+
+    def file(self, w):
+        return w.m.read_text(w.m.editor_file())
+
+    def test_choose_from_the_list(self):
+        w = self.world()
+        out, problem = w("ide", answers=["2", "tiny", "y"])
+        self.assertIsNone(problem, out)
+        self.assertEqual([c for c in w.commands if "extension" in c], ["/bin/cursor --install-extension Continue.continue"])
+        self.assertEqual(w.running, ["tiny-1b"])
+        text = self.file(w)
+        self.assertLess(text.index('model: "tiny-1b"'), text.index('model: "gemma-4-e4b"'))      # the running one comes first
+        self.assertNotIn("big-uncensored", text)
+        self.assertIn('apiBase: "http://127.0.0.1:%d/v1"' % w.m.LMS_PORT, text)
+        self.assertIn("contextLength: 32768", text)
+        self.assertIn("connected", w("status")[0])
+        w("start", "gemma")         # a later start changes the order
+        text = self.file(w)
+        self.assertLess(text.index('model: "gemma-4-e4b"'), text.index('model: "tiny-1b"'))
+
+    def test_running_model_is_kept(self):
+        w = self.world(loaded=["gemma-4-e4b"])
+        out, problem = w("ide", "all", answers=["y"])
+        self.assertIsNone(problem, out)
+        self.assertEqual((w.loads, len(w.m.read_state()["editors"])), ([], 2))
+        self.assertIn("tool_use, image_input", self.file(w))
+        before = len(w.commands)
+        self.assertIsNone(w("ide", "VS Code", answers=["y"])[1])        # a second time installs nothing
+        self.assertFalse([c for c in w.commands[before:] if "extension" in c])
+
+    def test_nothing_happens_without_a_yes(self):
+        for answers in ([""], ["q"], ["1", "tiny", "n"], ["1", "q"]):
+            w = self.world()
+            self.assertIsNone(w("ide", answers=answers)[1])
+            self.assertEqual((self.file(w), w.running, [c for c in w.commands if "extension" in c]), ("", [], []))
+
+    def test_problems(self):
+        self.assertIn("couldn't find a code editor", self.world(apps=())("ide", answers=[])[1])
+        self.assertIn("no models", self.world(models=[])("ide", answers=[])[1])
+        self.assertIn("which editor", self.world()("ide")[1])
+        for wrong in ("7", "0", "emacs", "?"):
+            self.assertIn("isn't one of", self.world()("ide", answers=[wrong])[1])
+        self.assertIn("no code editor is connected", self.world()("ide", "remove", answers=[])[1])
+        w = self.world(loaded=["tiny-1b"], fail=(".cursor",))       # one works, one doesn't
+        out, problem = w("ide", "all", answers=["y"])
+        self.assertIn("ENOTFOUND", problem)
+        self.assertEqual(list(w.m.read_state()["editors"]), ["vscode"])
+        self.assertIn("VS Code can now use", out)
+
+    def test_by_hand(self):
+        w = self.world(apps=("zed", "code"))
+        self.assertIn("choose LM Studio", w("ide", answers=[""])[0])
+        w = self.world(apps=("zed",))
+        self.assertIn("couldn't find", w("ide", answers=[])[1])
+        self.assertIn("choose LM Studio", w.tips)
+
+    def test_remove(self):
+        w = self.world(loaded=["tiny-1b"])
+        w.add_ons(".vscode", [w.m.ADD_ON])      # the person already had it here
+        own = os.path.join(w.m.CONTINUE_DIR, "config.yaml")
+        w.m.write_file(own, "name: Mine\n")
+        w("ide", "all", answers=["y"])
+        self.assertIsNone(w("ide", "remove", "cursor", answers=["y"])[1])
+        self.assertTrue(self.file(w))           # VS Code still needs it
+        out, problem = w("ide", "remove", "1", answers=[])
+        self.assertIsNone(problem)
+        self.assertIn("still there", out)
+        self.assertEqual([c for c in w.commands if "uninstall" in c], ["/bin/cursor --uninstall-extension Continue.continue"])
+        self.assertEqual((self.file(w), w.m.read_text(own)), ("", "name: Mine\n"))
+        w("start", "gemma")
+        self.assertEqual(self.file(w), "")
+
+    def test_places(self):
+        for system, path in (("Darwin", ("Applications", "Cursor.app", "Contents", "Resources", "app", "bin", "cursor")),
+                             ("Windows", ("AppData", "Programs", "cursor", "resources", "app", "bin", "cursor.cmd"))):
+            w = self.world(system, apps=())
+            w.m.write_file(os.path.join(w.home, *path), "")
+            with unittest.mock.patch.dict(os.environ, LOCALAPPDATA=os.path.join(w.home, "AppData")):
+                self.assertEqual([e["name"] for e in w.m.find_editors()], ["Cursor"], system)
 
 
 class Checks(unittest.TestCase):

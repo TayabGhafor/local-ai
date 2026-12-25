@@ -1,6 +1,6 @@
 # local-ai
 
-**Set up AI models on your own computer and use them in [OpenCode](https://opencode.ai), with one simple command.**
+**Set up AI models on your own computer and use them in [OpenCode](https://opencode.ai) and your code editor, with one simple command.**
 
 You download a model file. `local-ai` installs it in LM Studio, Ollama or llama.cpp, picks settings that suit your computer, starts it, and connects it to OpenCode. You can also chat and [make pictures](#make-pictures) in the Terminal.
 
@@ -61,6 +61,7 @@ Restart OpenCode and choose the model whose name ends in **(local)**.
 |---|---|
 | `local-ai llm-setup` | Installs a model file: choose one it finds, or paste its path |
 | `local-ai setup open-code` | Connects your models to OpenCode with recommended settings |
+| `local-ai ide` | Connects your model to VS Code, Cursor, Antigravity and [other code editors](#use-it-in-your-code-editor) |
 | `local-ai setup images` | Downloads the picture model and adds `/image` to OpenCode |
 | `local-ai setup online` | Signs you in to Google Colab for `--online` |
 | `local-ai delete [MODEL\|all]` | Deletes a model and all its files for good. It shows what will go and asks first |
@@ -238,6 +239,30 @@ local-ai recommend "find security problems in my login page"
 
 The jobs are `code`, `security`, `plan`, `images` and `quick`. It matches words in your request, then weighs each model's size, abilities and likely speed on your computer. That's a good guess, not a guarantee. It never switches models by itself while you chat.
 
+## Use it in your code editor
+
+```bash
+local-ai ide                    # finds your editors and lets you choose
+local-ai ide cursor             # connect this one
+local-ai ide all                # connect all of them
+local-ai ide remove             # disconnect an editor
+```
+
+It adds [Continue](https://github.com/continuedev/continue), a free and open-source chat add-on, to the editor (about 240 MB each) and connects it to your model. Then open the Continue icon in the editor's side bar. No account or API key is needed.
+
+| Editor | How it connects |
+|---|---|
+| VS Code, Cursor, Antigravity IDE | Automatic. See [how it's tested](#how-its-tested) |
+| VS Code Insiders, Windsurf, VSCodium | Automatic, in the same way, but not tested yet |
+| Zed, JetBrains | By hand. `local-ai ide` tells you where to click, because they have their own LM Studio setting |
+
+- **Chat** answers questions. **Agent** can also read and change your files, and shows each change for you to accept or reject.
+- The model has to be running. After a restart, type `local-ai start`.
+- Without a graphics card, the first answer can take a minute or two. Later ones are quicker.
+- Your editor's own settings and its own AI (Copilot, Cursor, Gemini) aren't changed. That AI still works online, so use Continue for private work.
+- Continue's makers released a final version in 2026 and no longer update it. It works today, but a future editor update could break it.
+- Why not the editor's own chat? Cursor sends requests through its servers, and Antigravity's model list is fixed. VS Code's chat can use local models, but it sends about nine times more instructions, which takes many minutes to read without a graphics card.
+
 ## Delete a model
 
 ```bash
@@ -282,6 +307,7 @@ For apps in the last row, start the model in the app. `local-ai` then connects i
 | Google's Colab tool | `~/.local/share/local-ai/colab`. Only if you set up `--online` |
 | Your pictures | `Pictures/local-ai`, or the current folder when used from OpenCode or a script |
 | OpenCode settings | `~/.config/opencode`. It makes a backup before adding or resetting models |
+| Code editors | The Continue add-on in the editors you choose, and `~/.continue/models/local-ai.yaml`. Only if you use `local-ai ide`. Continue keeps your chats in `~/.continue`, also after `local-ai ide remove` |
 | Start at login | Only if you turn it on |
 
 It never needs administrator rights, and it keeps your original model files.
@@ -304,7 +330,7 @@ It never needs administrator rights, and it keeps your original model files.
 
 | System | Tested so far |
 |---|---|
-| Linux | For real, with LM Studio, Ollama and llama.cpp, including answers through OpenCode. Pictures were made on the processor, and online with a Colab T4 card. Start at login was tested by running its start-up command, not by restarting a computer |
+| Linux | For real, with LM Studio, Ollama and llama.cpp, including answers through OpenCode. Pictures were made on the processor, and online with a Colab T4 card. Start at login was tested by running its start-up command, not by restarting a computer. `local-ai ide` was tested with VS Code (chat and file changes with a real model), Antigravity (chat with a stand-in model) and Cursor (the add-on installs and starts; its chat hasn't been tested) |
 | macOS, Windows | **Simulated only.** It hasn't run on a real Mac or Windows computer yet, so please report any problems |
 
 This repository also has an automatic GitHub check (`.github/workflows/check.yml`) that runs the script on real Linux, macOS and Windows machines. It hasn't completed a run yet.

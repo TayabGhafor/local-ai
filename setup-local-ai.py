@@ -40,8 +40,9 @@ import urllib.request
 import zipfile
 import zlib
 
-VERSION = "1.5.0"
-WHATS_NEW = ["Every command that takes a moment now shows a moving loader with the time",
+VERSION = "1.6.0"
+WHATS_NEW = ["local-ai ide connects your model to VS Code, Cursor, Antigravity and similar code editors",
+             "Every command that takes a moment now shows a moving loader with the time",
              "local-ai clear-memory shows what it will clear, and how much memory is free before and after",
              "local-ai delete removes a model and all its files for good, after a clear warning",
              "colab image lets you choose the Google card: automatic, L4 or T4",
@@ -144,6 +145,13 @@ COMMANDS = {
     "setup": ("Set up", "setup open-code", "Connect your models to OpenCode with good settings",
               "Backs up your OpenCode settings, adds your models, turns on approval prompts if you have none,\n"
               "and starts a model. Settings you already have are kept. Run it again after adding a model."),
+    "ide": ("Set up", "ide [EDITOR|remove]", "Use your model in VS Code, Cursor, Antigravity and other code editors",
+            "  local-ai ide                 finds your editors and lets you choose\n"
+            "  local-ai ide cursor          connect this one\n"
+            "  local-ai ide all             connect all of them\n"
+            "  local-ai ide remove          disconnect an editor\n"
+            "It adds Continue, a free chat add-on, to the editor and connects it to the model on this computer.\n"
+            "The editor's own settings and its own AI stay as they are."),
     "setup-images": ("Set up", "setup images", "Download the picture model and add /image to OpenCode",
                      "Downloads what's missing: up to 9.9 GB, or 4.9 GB if you already have the text reader in LM Studio.\n"
                      "It carries on where it stopped if you're cut off, and checks every file."),
@@ -203,7 +211,7 @@ PHRASES = {
     "setup open-code": "setup", "open-code setup": "setup", "enable background": "enable-background",
     "disable background": "disable-background", "background enable": "enable-background",
     "background disable": "disable-background", "clear memory": "clear-memory", "llm setup": "llm-setup",
-    "setup llm": "llm-setup", "open-code test": "open-code-test", "open-code status": "open-code-status", "upgrade": "update", "remove": "delete", "delete model": "delete", "remove model": "delete", "chat": "run", "picture": "image", "images": "image",
+    "setup llm": "llm-setup", "open-code test": "open-code-test", "open-code status": "open-code-status", "upgrade": "update", "setup ide": "ide", "ide setup": "ide", "editor": "ide", "editors": "ide", "setup editor": "ide", "remove": "delete", "delete model": "delete", "remove model": "delete", "chat": "run", "picture": "image", "images": "image",
     "setup images": "setup-images", "setup online": "setup-online", "setup colab": "setup-online",
     "online setup": "setup-online", "online stop": "online-stop", "stop online": "online-stop", "setup image": "setup-images", "setup pictures": "setup-images",
     "image setup": "setup-images", "stats": "status",
@@ -1802,6 +1810,7 @@ def get_permission():
                  "Add that command to your PATH, so the Terminal can find it",
                  "Start and stop your model apps (LM Studio, Ollama, llama.cpp) and install models in them",
                  "Change OpenCode's settings, with a backup first",
+                 "Add the Continue add-on to a code editor, but only if you choose that editor",
                  "Download the picture model or start at login, but only if you ask for it"):
         print("  %s %s" % (mark("ok"), text))
     print("\nIt will not:\n")
@@ -1873,6 +1882,8 @@ def uninstall():
         os.remove(image_command_path())
     done("Removed the local-ai command")
     print("  Your models, apps and OpenCode settings are still there.")
+    if read_state().get("editors"):
+        print("  Your code editors still have the Continue add-on. You can remove it on their Extensions page.")
     if os.path.isdir(IMAGE_DIR):
         print("  The picture model is still there too. If you don't want it, delete this folder: " + IMAGE_DIR)
     if SYSTEM == "Windows":      # a .cmd file can't delete itself while it's running
@@ -1951,7 +1962,8 @@ def do_enable_background(pc, models, lms, words):
     steps("Good to know", [("local-ai start", "Whichever model you start last is the one that starts at login"),
                            ("local-ai disable background", "Turn this off")])
     if (m["app"], m["id"]) not in active and interactive() and yes("Start it now too?"):
-        sync_opencode(start_model(m, models, lms, pc), lms, pc)
+        m = start_model(m, models, lms, pc)
+        sync_apps(m, models, lms, pc)
 
 
 def do_disable_background(pc, models, lms, words):
@@ -1974,7 +1986,8 @@ def autostart(pc, ports):
             m = next((m for m in models if [m["app"], m["id"]] == last), None)
             if not m:
                 raise Problem("the model you used last wasn't found: %s" % (last,))
-            sync_opencode(start_model(m, models, lms, pc), lms, pc)
+            m = start_model(m, models, lms, pc)
+            sync_apps(m, models, lms, pc)
             print("Ready: " + m["id"])
             return
         except Problem as problem:
@@ -3310,7 +3323,7 @@ def do_run(pc, models, lms, words):
         return do_image(pc, models, lms, "")
     heading("Starting")
     m = start_model(m, models, lms, pc)
-    sync_opencode(m, lms, pc)
+    sync_apps(m, models, lms, pc)
     do_chat(m, pc, lms)
 
 
@@ -3360,7 +3373,7 @@ def do_start(pc, models, lms, words):
             return
     heading("Starting")
     m = start_model(m, models, lms, pc, "--alongside" in OPTS)
-    sync_opencode(m, lms, pc)
+    sync_apps(m, models, lms, pc)
     tell_ready(m)
 
 
@@ -3610,6 +3623,8 @@ def forget_models(gone, left):
     if state.get("reader") and not os.path.isfile(state["reader"]):     # online pictures go on using the same kind of reader
         changes.update(reader=None, reader_was=os.path.basename(state["reader"]))
     change_state(**{k: v for k, v in changes.items() if v or k in state})
+    if not left:        # with models left, the file is written again at the next start
+        remove_editor_file()
     if not os.path.isfile(settings_path()):
         return
     names = {"%s/%s" % tuple(p) for p in pairs}
@@ -3856,7 +3871,7 @@ def do_llm_setup(pc, models, lms, words):
     heading("Step 4 of 4: Start it")
     models = [x for x in models if (x["app"], x["id"]) != (m["app"], m["id"])] + [m]
     m = start_model(m, models, lms, pc, "--alongside" in OPTS)
-    sync_opencode(m, lms, pc)
+    sync_apps(m, models, lms, pc)
     done("Ready: %s is running" % m["id"])
     if interactive() and yes("Test it now?"):
         do_test(pc, models + [m], lms, "")
@@ -3887,7 +3902,7 @@ def do_setup(pc, models, lms, words):
         return
     heading("Starting a model")
     chosen = start_model(chosen, models, lms, pc, alongside=(chosen["app"], chosen["id"]) in active)
-    sync_opencode(chosen, lms, pc)
+    sync_apps(chosen, models, lms, pc)
     tell_ready(chosen, [("local-ai open-code status", "Check the connection (quick)"),
                         ("local-ai open-code test", "Get a real answer through OpenCode (slow)")])
 
@@ -3926,6 +3941,295 @@ def do_tune(pc, models, lms, words):
     change_opencode(lambda settings: add_models(settings, models, lms, pc, "--include-big" in OPTS, retune=True))
     done("Your models now use the recommended settings")
     steps("Next steps", [("local-ai start", "Restart the model to apply them")])
+
+
+# --- code editors ---
+
+# Every VS Code style editor gets the same free add-on, Continue. It adds a chat that talks straight to this computer.
+# Why not the editors' own chat: Cursor sends requests through its servers, Antigravity has a fixed list of models, and
+# VS Code's chat sends about nine times more instructions, which takes many minutes to read without a graphics card.
+ADD_ON = "Continue.continue"
+ADD_ON_NAME = "Continue"
+ADD_ON_SIZE = 0.24 * GB
+CONTINUE_DIR = os.environ.get("CONTINUE_GLOBAL_DIR") or os.path.join(HOME, ".continue")
+CONTINUE_FILE = ("models", "local-ai.yaml")     # a file of our own, so other settings of Continue are never touched
+PROGRAM_DIRS = ("/snap/bin", "/usr/bin", "/usr/local/bin")
+EDITORS = [     # name in commands, name to show, programs, app on macOS, folders on Windows, folder with its add-ons
+    ("vscode", "VS Code", ("code",), "Visual Studio Code", ("Microsoft VS Code",), ".vscode"),
+    ("vscode-insiders", "VS Code Insiders", ("code-insiders",), "Visual Studio Code - Insiders", ("Microsoft VS Code Insiders",), ".vscode-insiders"),
+    ("cursor", "Cursor", ("cursor",), "Cursor", ("cursor", "Cursor"), ".cursor"),
+    ("antigravity", "Antigravity", ("antigravity-ide", "antigravity-ide-snap.antigravity-ide"), "Antigravity IDE",
+     ("Antigravity IDE",), ".antigravity-ide"),
+    ("windsurf", "Windsurf", ("windsurf",), "Windsurf", ("Windsurf",), ".windsurf"),
+    ("vscodium", "VSCodium", ("codium",), "VSCodium", ("VSCodium",), ".vscode-oss"),
+]
+OTHER_EDITORS = [       # these can use the model too, but local-ai can't set them up
+    ("Zed", ("zed", "zeditor"), ("Zed.app",), "In Zed, open the Agent settings, choose LM Studio and press Connect."),
+    ("JetBrains", ("idea", "pycharm", "webstorm", "phpstorm", "goland", "clion", "rider", "rubymine", "studio"),
+     ("IntelliJ IDEA.app", "PyCharm.app", "WebStorm.app", "Android Studio.app"),
+     "In a JetBrains editor, open Settings > Tools > AI Assistant > Providers & API keys and choose LM Studio."),
+]
+
+
+def editor_program(names, app, folders):
+    """The editor's command-line program, or None if the editor isn't installed."""
+    places = []
+    if SYSTEM == "macOS":
+        places = [os.path.join(top, "Applications", app + ".app", "Contents", "Resources", "app", "bin", n)
+                  for top in ("/", HOME) for n in names]
+    elif SYSTEM == "Windows":
+        tops = [os.path.join(os.environ.get("LOCALAPPDATA") or HOME, "Programs"), os.environ.get("ProgramFiles") or "C:\\Program Files"]
+        places = [os.path.join(top, folder, *(middle + ("bin", n + ".cmd"))) for top in tops for folder in folders
+                  for middle in ((), ("resources", "app")) for n in names]
+    else:
+        places = [os.path.join(top, n) for top in PROGRAM_DIRS for n in names]
+    # The usual places come first: one editor's "code" command can belong to another editor.
+    return next((p for p in places if os.path.isfile(p)), None) or next(filter(None, map(shutil.which, names)), None)
+
+
+def find_editors():
+    """The installed editors that local-ai can connect."""
+    connected, found = read_state().get("editors") or {}, []
+    for key, name, names, app, folders, home in EDITORS:
+        program = editor_program(names, app, folders)
+        if program:
+            found.append({"key": key, "name": name, "program": program, "home": os.path.join(HOME, home),
+                          "connected": key in connected, "ours": bool(connected.get(key))})
+    return found
+
+
+def other_editors():
+    """Installed editors that need a few clicks by hand: (name, what to do)."""
+    return [(name, help_text) for name, names, apps, help_text in OTHER_EDITORS if any(map(shutil.which, names)) or (
+        SYSTEM == "macOS" and any(os.path.isdir(os.path.join(top, "Applications", a)) for top in ("/", HOME) for a in apps))]
+
+
+def has_add_on(editor):
+    """True if Continue is in this editor. The editor keeps a list of its add-ons."""
+    try:
+        with open(os.path.join(editor["home"], "extensions", "extensions.json"), encoding="utf-8") as f:
+            return any(x["identifier"]["id"].lower() == ADD_ON.lower() for x in json.load(f))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return False
+
+
+def editor_file():
+    return os.path.join(CONTINUE_DIR, *CONTINUE_FILE)
+
+
+def write_editor_file(models, first, lms, pc):
+    """Tell Continue about the models. JSON text is also correct YAML, so names with odd characters are safe."""
+    usable = [m for m in models if m["fits"] or m["id"] == first["id"]]
+    usable.sort(key=lambda m: (m["app"], m["id"]) != (first["app"], first["id"]))       # Continue starts with the first one
+    rows = ["# Written by local-ai. It's replaced each time a model starts, so don't change it here.",
+            "name: Local AI", "version: 1.0.0", "schema: v1", "models:"]
+    for m in usable:
+        best = best_settings(m, lms, pc)
+        context = (first if m["id"] == first["id"] else m).get("context") or best["context"]
+        rows += ["  - name: " + json.dumps(m["id"] + " (local)"),
+                 "    provider: lmstudio",       # right for every app: they all speak the same language as LM Studio
+                 "    model: " + json.dumps(m["id"]),
+                 "    apiBase: " + json.dumps(server_url(m["port"]) + "/v1"),
+                 "    roles: [chat, edit, apply]"]
+        abilities = [name for name, has in (("tool_use", m["tools"]), ("image_input", m["vision"])) if has]
+        rows += ["    capabilities: [%s]" % ", ".join(abilities)] if abilities else []
+        rows += ["    defaultCompletionOptions:", "      contextLength: %d" % context,
+                 "      maxTokens: %d" % min(best["output"], context // 4)]
+        rows += ["      %s: %s" % (ours, best["style"][theirs]) for theirs, ours in (("temperature", "temperature"), ("top_p", "topP"))
+                 if theirs in best["style"]]
+    text = "\n".join(rows) + "\n"
+    if read_text(editor_file()) != text:
+        write_file(editor_file(), text)
+
+
+def sync_apps(m, models, lms, pc):
+    """After a start: tell OpenCode and the connected code editors which model is running."""
+    sync_opencode(m, lms, pc)
+    if read_state().get("editors"):
+        try:
+            write_editor_file(models, m, lms, pc)
+        except OSError as error:
+            note("The model is running, but your code editors weren't updated: %s" % error)
+
+
+def remove_editor_file():
+    """Remove our file, and the folder if nothing else is in it."""
+    with contextlib.suppress(OSError):
+        os.remove(editor_file())
+        os.rmdir(os.path.dirname(editor_file()))
+
+
+def choose_editors(editors, words, question):
+    """Editors from a typed answer such as 1,3 or cursor or all."""
+    words = words.strip() or ask(question)
+    if words.lower() in ("", "q"):
+        return []
+    if words.lower() == "all":
+        return editors
+    if any(e["name"].lower() == words.lower() for e in editors):
+        return [e for e in editors if e["name"].lower() == words.lower()]
+    chosen = []
+    for word in re.split(r"[,\s]+(?:and\s+)?", words.strip(" ,")):
+        squeezed = re.sub(r"[^a-z0-9]", "", word.lower())
+        if word.isdigit():
+            match = editors[int(word) - 1:int(word)] if int(word) else []
+        else:
+            names = [(e, re.sub(r"[^a-z0-9]", "", e["name"].lower())) for e in editors]
+            match = [e for e, name in names if name == squeezed] or [e for e, name in names if squeezed and squeezed in name][:1]
+        if not match:
+            raise Problem("'%s' isn't one of your editors." % word, "Type a number, a name, or all.", ("local-ai ide", "See the list"))
+        chosen += [e for e in match if e not in chosen]
+    return chosen
+
+
+def show_editors(editors):
+    for i, e in enumerate(editors, 1):
+        print("  %2d. %-18s %s" % (i, e["name"], paint("connected", "green") if e["connected"] else paint("not connected", "grey")))
+
+
+def names_of(editors):
+    names = [e["name"] for e in editors]
+    return " and ".join([", ".join(names[:-1])] * (len(names) > 1) + names[-1:])
+
+
+def ide_model(models, lms, pc):
+    """The model that is running now, or one the person picks. Returns (model, True if it's running with enough room)."""
+    active = {(x["app"], x["id"]): x for x in running(lms)}
+    m = next((m for m in models if (m["app"], m["id"]) in active), None)
+    if not m:
+        return pick_model(models, lms, pc, "Which model do you want in your editor?"), False
+    context = active[m["app"], m["id"]]["context"]
+    if context:
+        m["context"] = context
+    return m, not context or context >= MIN_CONTEXT
+
+
+def do_ide(pc, models, lms, words):
+    """Connect a local model to the code editors on this computer."""
+    typed = words.split()
+    if typed and typed[0].lower() in ("remove", "disconnect"):
+        return ide_remove(" ".join(typed[1:]))
+    if not models:
+        raise Problem("no models found, so there's nothing to connect yet.", TIP_INSTALL)
+    with waiting("Looking for your code editors"):
+        editors, others = find_editors(), other_editors()
+    if not editors:
+        raise Problem("I couldn't find a code editor that I can connect.", *(
+            [text for _, text in others] or ["It works with " + ", ".join(e[1] for e in EDITORS) + "."]))
+    if not words and not interactive():
+        raise Problem("please say which editor to connect.", *[("local-ai ide " + e["key"], "Connect " + e["name"]) for e in editors])
+    if not words:
+        heading("Code editors on this computer")
+        show_editors(editors)
+        for name, text in others:
+            print("   -  %-18s %s" % (name, paint("by hand: " + text, "grey")))
+        print()
+    chosen = choose_editors(editors, words, "Which one? Type a number, several like 1,3, or all (Enter to cancel): ")
+    if not chosen:
+        return cancelled()
+    m, ready = ide_model(models, lms, pc)
+    if not m:
+        return cancelled()
+
+    missing = [e for e in chosen if not has_add_on(e)]
+    heading("This will happen")
+    if missing:
+        print("  %s Add %s to %s\n    (a free chat add-on, about %.0f MB for each editor)" % (
+            mark("ok"), ADD_ON_NAME, names_of(missing), ADD_ON_SIZE / 1e6))
+    print("  %s Connect it to %s, on this computer only" % (mark("ok"), m["id"]))
+    if not ready:
+        print("  %s Start %s" % (mark("ok"), m["id"]))
+    print("  Your editor's own settings, add-ons and AI stay as they are.")
+    if not yes("\nGo ahead?"):
+        return cancelled()
+
+    print()
+    failed, state = [], dict(read_state().get("editors") or {})
+    for e in chosen:
+        if e in missing:
+            with waiting("Adding %s to %s" % (ADD_ON_NAME, e["name"])):
+                worked, _, text = run([e["program"], "--install-extension", ADD_ON], 600)
+            if not worked:
+                failed.append((e, text.strip().splitlines()[-1][:200] if text.strip() else "no reason given"))
+                print("  %s %s: %s couldn't be added" % (mark("fail"), e["name"], ADD_ON_NAME))
+                continue
+        state[e["key"]] = bool(state.get(e["key"]) or e in missing)       # True: we added it, so we may remove it
+        change_state(editors=state)
+        print("  %s %s has %s" % (mark("ok"), e["name"], ADD_ON_NAME))
+    connected = [e for e in chosen if e["key"] in state and e not in [f for f, _ in failed]]
+    if connected:
+        if not ready:
+            m = start_model(m, models, lms, pc)
+            sync_apps(m, models, lms, pc)
+        write_editor_file(models, m, lms, pc)
+        done("%s can now use %s" % (names_of(connected), m["id"]))
+        steps("Next steps", [
+            "1. If the editor is open, close it and open it again.",
+            "2. Click the Continue icon (a ring) in the bar on the left. If you don't see it, press\n"
+            "     Ctrl+Shift+P (Cmd+Shift+P on a Mac), type Show Continue and press Enter.",
+            "3. If it asks for an API key, close that box. You don't need one.",
+            '4. Under the message box, check the model name. It should end with "(local)".',
+            "5. Type your question. Chat is for questions. Agent can also read and change your files, and\n"
+            "     asks you to accept each change. You switch between them at the bottom left of the box."])
+        if not on_card(m, pc):
+            print("\n  Without a graphics card, the first answer can take a minute or two. Later ones are quicker.")
+        print("  The model has to be running: after a restart, type local-ai start.")
+        print("  The editor's own AI (Copilot, Cursor or Gemini) is separate and still works online.")
+        steps("Also useful", [("local-ai ide remove", "Disconnect an editor"), TIP_STOP])
+    if failed:
+        raise Problem("these editors weren't connected:\n  " + "\n  ".join("%s: %s" % (e["name"], text) for e, text in failed),
+                      "Check your internet connection, then run local-ai ide again.",
+                      "Or open the editor's Extensions page, search for Continue and install it there.")
+
+
+def ide_remove(words):
+    editors = [e for e in find_editors() if e["connected"]]
+    state = dict(read_state().get("editors") or {})
+    if not editors:
+        remove_editor_file()        # an editor that was uninstalled may have left it behind
+        change_state(editors={})
+        raise Problem("no code editor is connected.", ("local-ai ide", "Connect one"))
+    if not words and not interactive():
+        raise Problem("please say which editor to disconnect.", *[("local-ai ide remove " + e["key"], e["name"]) for e in editors])
+    if not words:
+        heading("Connected editors")
+        show_editors(editors)
+        print()
+    chosen = choose_editors(editors, words, "Which one do you want to disconnect? (Enter to cancel): ")
+    if not chosen:
+        return cancelled()
+    ours = [e for e in chosen if e["ours"]]
+    if ours and not yes("Remove the %s add-on from %s?" % (ADD_ON_NAME, names_of(ours))):
+        return cancelled()
+    stuck = []
+    for e in chosen:
+        if e["ours"] and has_add_on(e):
+            with waiting("Removing %s from %s" % (ADD_ON_NAME, e["name"])):
+                worked = run([e["program"], "--uninstall-extension", ADD_ON], 120)[0]
+            if not worked:
+                stuck.append(e["name"])
+                continue
+        state.pop(e["key"], None)
+        change_state(editors=state)
+        print("  %s %s is disconnected%s" % (mark("ok"), e["name"], "" if e["ours"] else ". You added Continue yourself, so it's still there"))
+    if not state:
+        remove_editor_file()
+    if stuck:
+        raise Problem("%s couldn't be removed from %s." % (ADD_ON_NAME, " and ".join(stuck)),
+                      "Close the editor and try again, or remove Continue on its Extensions page.")
+    done("Done. Your models and the editors themselves are unchanged")
+    steps("Next steps", [("local-ai ide", "Connect an editor again")])
+
+
+def check_editors():
+    editors = [e for e in find_editors() if e["connected"]]
+    if not editors:
+        return
+    heading("Code editors")
+    for e in editors:
+        fine = has_add_on(e) and os.path.isfile(editor_file())
+        line("ok" if fine else "warn", e["name"], "connected" if fine else "the connection is incomplete",
+             None if fine else "local-ai ide " + e["key"])
 
 
 def current_model(models, lms):
@@ -4118,6 +4422,7 @@ def do_health(pc, models, lms, words):
     check_apps(models, lms)
     check_models(models, lms, active)
     check_opencode(models, active)
+    check_editors()
     heading("Pictures")
     job, needs = picture_running(), missing_parts(lms)
     if engine_program() and not needs:
@@ -4185,6 +4490,7 @@ def do_status(pc, models, lms, words):
         card = our_card(text)
         line("ok" if card else "off", "Card", "%s, on and using your Colab units. To switch it off: local-ai online stop" % card if card
              else "off" if worked and signed_in(text) else "couldn't ask Google")
+    check_editors()
     heading("In general")
     for app, port in (("lmstudio", LMS_PORT), ("ollama", OLLAMA_PORT), ("llamacpp", LLAMA_PORT)):
         if open_to_network(port):
@@ -4274,6 +4580,7 @@ def do_guide():
         ("local-ai start 2 --alongside", "Run a second model at the same time"),
         ('local-ai llm-setup "/path/to/model.gguf"', "Install one exact file"),
         ("local-ai stop all", "Stop everything"),
+        ("local-ai ide", "Use my model in VS Code, Cursor or Antigravity"),
         ("local-ai delete", "Delete a model and free its disk space")])
     steps("Jobs for start and recommend", [(name, meaning) for name, (meaning, _) in JOBS.items()])
     steps("Options", list(OPTIONS.items()) + [(k, "with image: " + v) for k, v in PICTURE_OPTIONS.items()])
@@ -4412,7 +4719,8 @@ def power_up(pc, ports):
         m = next((m for m in models if (m["app"], m["id"]) == (x["app"], x["id"])), None)
         if m and x["context"] and x["context"] < min(MIN_CONTEXT, m["max"]) and not x["busy"]:
             print("%s has too little room for OpenCode" % x["id"])
-            sync_opencode(start_model(m, models, lms, pc, alongside=True), lms, pc)
+            m = start_model(m, models, lms, pc, alongside=True)
+            sync_apps(m, models, lms, pc)
     if active:
         print("%s Running: %s" % (mark("ok"), ", ".join(x["id"] for x in active)))
     else:
@@ -4421,7 +4729,7 @@ def power_up(pc, ports):
         if m:
             heading("Starting")
             m = start_model(m, models, lms, pc)
-            sync_opencode(m, lms, pc)
+            sync_apps(m, models, lms, pc)
             tell_ready(m)
     if interactive():
         command = ask_menu()
@@ -4432,13 +4740,13 @@ def power_up(pc, ports):
 
 
 ACTIONS = {"start": do_start, "stop": do_stop, "clear-memory": do_clear_memory, "delete": do_delete, "llm-setup": do_llm_setup,
-           "setup": do_setup, "tune": do_tune, "enable-background": do_enable_background,
+           "setup": do_setup, "ide": do_ide, "tune": do_tune, "enable-background": do_enable_background,
            "disable-background": do_disable_background, "health": do_health, "status": do_status, "test": do_test,
            "open-code-status": do_open_code_status, "open-code-test": do_open_code_test, "list": do_list,
            "recommend": do_recommend, "run": do_run, "image": do_image,
            "setup-images": do_setup_images, "setup-online": do_setup_online, "online-stop": do_online_stop}
-TAKES_WORDS = ("delete", "run", "image", "start", "stop", "llm-setup", "recommend")
-WITHOUT_MODELS = ("delete", "run", "image", "setup-images", "setup-online", "online-stop", "stop", "clear-memory", "llm-setup", "disable-background", "health", "status", "open-code-status")
+TAKES_WORDS = ("ide", "delete", "run", "image", "start", "stop", "llm-setup", "recommend")
+WITHOUT_MODELS = ("ide", "delete", "run", "image", "setup-images", "setup-online", "online-stop", "stop", "clear-memory", "llm-setup", "disable-background", "health", "status", "open-code-status")
 
 
 def find_command(words):

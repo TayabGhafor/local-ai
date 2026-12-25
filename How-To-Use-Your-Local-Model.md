@@ -24,6 +24,7 @@ It starts the model you used last and shows a menu. Wait for **"Ready"**, then o
 | `local-ai run` | Opens a chat, or the picture maker for picture models |
 | `local-ai image` | Makes a picture from your description |
 | `local-ai image --online` | Makes it much faster with a Google graphics card, but not privately |
+| `local-ai ide` | Connects the model to VS Code, Cursor or Antigravity |
 | `local-ai stop` | Stops a model; choose one or `all` if several are running |
 | `local-ai clear-memory` | Shows how much memory your models use, stops them all, and gives it back |
 | `local-ai status` | Shows what's running |
@@ -89,6 +90,16 @@ Many models "think" before they answer, so a pause is normal.
 | `/undo` | Undo your last message and the work that followed |
 
 `/undo` can only restore **files** if the project uses Git. Make a backup copy of your project first either way.
+
+### Use it in VS Code, Cursor or Antigravity
+
+1. Type `local-ai ide`, choose your editor and press Enter to agree.
+2. Close the editor and open it again.
+3. Click the **Continue** icon (a ring) in the bar on the left. If you don't see it, press `Ctrl+Shift+P`, type `Show Continue` and press Enter.
+4. If it asks for an API key, close that box.
+5. Check that the model name ends with **(local)**, then type your question.
+
+**Chat** is for questions. **Agent** can also change your files, and you accept or reject each change. You switch at the bottom left of the message box. The first answer can take a minute or two. To undo this, type `local-ai ide remove`.
 
 ## 5. Answer approval prompts safely
 
