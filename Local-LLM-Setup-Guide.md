@@ -185,8 +185,8 @@ Start with `local-ai health`. It shows what's wrong and how to fix it. `local-ai
 
 - **The command:** `local-ai uninstall`. Your models and settings are kept.
 - **Online pictures:** run `~/.local/share/local-ai/colab/bin/colab logout`, then delete the `.local/share/local-ai/colab` folder in your home folder. You can also remove the access in [your Google account](https://myaccount.google.com/connections).
-- **The picture model:** delete the `.local/share/local-ai/images` folder in your home folder.
-- **A model:** delete it inside LM Studio or Ollama. For llama.cpp, delete the `.gguf` file.
+- **The picture model:** `local-ai delete picture-maker`.
+- **A model:** `local-ai delete`. It shows what will be deleted and asks you to confirm.
 
 ## Stay safe
 

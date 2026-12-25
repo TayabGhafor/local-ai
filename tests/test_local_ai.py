@@ -80,6 +80,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 {"name": "nomic-embed:latest", "size": 3e8}, {"name": "big:cloud", "size": 300, "remote_host": "x"}]})
         self.send({"data": []})
 
+    def do_DELETE(self):
+        name = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["model"]
+        self.server.ollama.pop(name)
+        self.server.on.discard(name)
+        self.send({})
+
     def do_POST(self):
         s, q = self.server, json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         name = q["model"]
@@ -450,7 +456,7 @@ class StartAndStop(unittest.TestCase):
         w.m.script_path = lambda: SCRIPT
         self.assertIn("Ready", w()[0])
         self.assertIn("Running: tiny-1b", w()[0])
-        self.assertIn("Model apps", w(answers=["14"])[0])
+        self.assertIn("Model apps", w(answers=["15"])[0])
 
     def test_opencode_untouched_until_set_up(self):
         w = World(self)
@@ -981,6 +987,125 @@ class Update(unittest.TestCase):
             w, path = self.prepare(text, runs)
             self.assertIsNotNone(w("update")[1])
             self.assertEqual((self.content(path), os.listdir(w.home)), ("old", ["local-ai.py"]))
+
+
+class Delete(unittest.TestCase):
+    """local-ai delete: only the chosen files, and only after a clear yes."""
+    def world(self, **more):
+        w = World(self, **more)
+        w.models_dir = os.path.join(w.home, "lm", "models")
+        w.m.find_lms = lambda: "LMS"
+        w.m.lms_folder = lambda lms: w.models_dir
+        for m in w.models:
+            m["path"] = "maker/%s-GGUF/%s.gguf" % (m["modelKey"], m["modelKey"])
+            gguf(self.file(w, m["path"]))
+        real = w.m.lms_json
+
+        def listed(lms, *args):     # LM Studio lists what is on the disk
+            rows = real(lms, *args)
+            return [x for x in rows if os.path.exists(self.file(w, x["path"]))] if args[0] == "ls" else rows
+        w.m.lms_json = listed
+        w.m.picture_running = lambda: None
+        return w
+
+    def file(self, w, *names):
+        return os.path.join(w.models_dir, *"/".join(names).split("/"))
+
+    def test_deletes_everything_of_one_model(self):
+        w = self.world(loaded=["tiny-1b"])
+        w("setup", "open-code")
+        w("start", "tiny")
+        folder = self.file(w, "maker/tiny-1b-GGUF")
+        gguf(os.path.join(folder, "mmproj-tiny.gguf"))
+        gguf(os.path.join(folder, ".cache", "x", "y.lock"))
+        self.assertEqual(w.settings["agents"]["title"]["model"], "lmstudio/tiny-1b")
+        out, problem = w("delete", "tiny", answers=["delete"])
+        self.assertIsNone(problem, out)
+        self.assertFalse(os.path.exists(folder))
+        self.assertTrue(os.path.isfile(self.file(w, "maker/gemma-4-e4b-GGUF/gemma-4-e4b.gguf")))
+        self.assertEqual(w.running, [])
+        self.assertNotIn("tiny-1b", w.settings["providers"]["lmstudio"]["models"])
+        self.assertIn("gemma-4-e4b", w.settings["providers"]["lmstudio"]["models"])
+        self.assertNotIn("tiny", w.settings["agents"]["title"]["model"])
+        self.assertTrue(w.backups)
+        self.assertIsNone(w.m.read_state().get("last"))
+        for text in ("can't be undone", "is running", "Deleted tiny-1b"):
+            self.assertIn(text, out)
+
+    def test_nothing_happens_without_a_clear_yes(self):
+        w = self.world()
+        before = sorted(w.m.files_in(w.home))
+        for args, answers in ((["delete", "tiny"], [""]), (["delete", "tiny"], ["y"]), (["delete", "tiny"], ["yes"]), (["delete"], [""]),
+                              (["delete", "all"], ["delete"]), (["delete"], ["2", "no"])):
+            out, problem = w(*args, answers=answers)
+            self.assertIsNone(problem)
+            self.assertIn("ancelled", out)
+        for args, answers in ((["delete", "tiny"], None), (["delete", "images"], ["delete"]), (["delete", "99"], ["delete"]),
+                              (["delete", "b"], ["delete"]), (["delete", "tiny", "--yes"], None)):
+            self.assertIsNotNone(w(*args, answers=answers)[1], args)
+        self.assertEqual(sorted(p for p in w.m.files_in(w.home) if "state.json" not in p), [p for p in before if "state.json" not in p])
+
+    def test_other_files_are_kept(self):
+        w = self.world()
+        folder = self.file(w, "maker/tiny-1b-GGUF")
+        other, notes = gguf(os.path.join(folder, "other-7b.gguf")), os.path.join(folder, "my notes.txt")
+        helper = gguf(os.path.join(folder, "mmproj.gguf"))
+        open(notes, "w").close()
+        self.assertIsNone(w("delete", "tiny", answers=["delete"])[1])
+        self.assertEqual(sorted(os.listdir(folder)), sorted(map(os.path.basename, (other, helper, notes))))
+        for path in ("../../outside.gguf", "maker/../../../outside.gguf", "loose.gguf", "", "maker/gone/gone.gguf"):
+            outside = gguf(os.path.join(w.home, "outside.gguf"))
+            gguf(self.file(w, "loose.gguf"))
+            w.models[-1].update(path=path)
+            w.m.lms_json = lambda lms, *a: w.models if a[0] == "ls" else []
+            self.assertIn("deleted nothing", w("delete", "tiny", answers=["delete"])[1])
+            self.assertTrue(os.path.isfile(outside) and os.path.isfile(self.file(w, "loose.gguf")))
+
+    @unittest.skipIf(os.name == "nt", "needs links")
+    def test_the_original_download(self):
+        for answer, kept in (("n", True), ("", True), ("y", False)):
+            w = self.world()
+            mine = os.path.join(w.home, "Downloads", "My Tiny.gguf")
+            os.makedirs(os.path.dirname(mine))
+            os.link(self.file(w, "maker/tiny-1b-GGUF/tiny-1b.gguf"), mine)
+            gguf(os.path.join(w.home, "Downloads", "unrelated.gguf"), extra=b"x")
+            self.assertEqual(w.m.space_freed([mine]), 0)
+            self.assertGreater(w.m.space_freed([mine, self.file(w, "maker/tiny-1b-GGUF/tiny-1b.gguf")]), 1000)
+            out, problem = w("delete", "tiny", answers=[answer, "delete"])
+            self.assertIsNone(problem)
+            self.assertIn("My Tiny.gguf", out)
+            self.assertNotIn("unrelated", out)
+            self.assertEqual(os.path.exists(mine), kept)
+            self.assertTrue(os.path.exists(os.path.join(w.home, "Downloads", "unrelated.gguf")))
+
+    def test_all_and_the_picture_maker(self):
+        w = self.world(ollama={"qwen3:8b": 40960, "qwen3:8b-32k": 32768})
+        gguf(w.m.part_path(w.m.DRAWER))
+        gguf(os.path.join(w.m.IMAGE_DIR, "engine-x", "sd-cli"))
+        reader = self.file(w, "maker/tiny-1b-GGUF/tiny-1b.gguf")
+        w.m.change_state(reader=reader)
+        self.assertIsNone(w("delete", "picture-maker", answers=["delete"])[1])
+        self.assertFalse(os.path.exists(w.m.IMAGE_DIR))
+        self.assertTrue(os.path.exists(reader))
+        out, problem = w("delete", "qwen3:8b", answers=["delete"])
+        self.assertIsNone(problem, out)
+        self.assertEqual(w.ollama.ollama, {})
+        out, problem = w("delete", "all", answers=["delete all"])
+        self.assertIsNone(problem, out)
+        self.assertEqual(w.m.files_in(w.models_dir), [])
+        self.assertTrue(os.path.isdir(w.models_dir))
+        self.assertEqual(w.m.read_state()["reader_was"], "tiny-1b.gguf")
+        self.assertIn("no models to delete", w("delete", answers=["1"])[1])
+
+    def test_locked_file_and_other_apps(self):
+        w = self.world(other="other")
+        self.assertIn("another app", w("delete", "devstral", answers=["delete"])[1])
+        w.m.os = types.SimpleNamespace(**dict(vars(os)))
+
+        def locked(path):
+            raise PermissionError(13, "in use")
+        w.m.os.remove = locked
+        self.assertIn("in use", w("delete", "tiny", answers=["delete"])[1])
 
 
 class Checks(unittest.TestCase):

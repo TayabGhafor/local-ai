@@ -182,6 +182,8 @@ local-ai stop
 
 This gives the model's memory back to your computer. If several models are running, choose one or `all`. To stop everything at once, run `local-ai clear-memory`.
 
+**To free disk space,** type `local-ai delete` and choose a model. It shows what will be deleted, and nothing happens until you type `delete`. This can't be undone.
+
 ## 10. Make pictures
 
 1. The first time, run `local-ai setup images`. It downloads the parts that are missing.

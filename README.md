@@ -63,6 +63,7 @@ Restart OpenCode and choose the model whose name ends in **(local)**.
 | `local-ai setup open-code` | Connects your models to OpenCode with recommended settings |
 | `local-ai setup images` | Downloads the picture model and adds `/image` to OpenCode |
 | `local-ai setup online` | Signs you in to Google Colab for `--online` |
+| `local-ai delete [MODEL\|all]` | Deletes a model and all its files for good. It shows what will go and asks first |
 | `local-ai tune` | Resets your models in OpenCode to the recommended settings |
 | `local-ai enable background` | Starts your model each time you log in |
 | `local-ai disable background` | Turns that off |
@@ -229,6 +230,21 @@ local-ai recommend "find security problems in my login page"
 ```
 
 The jobs are `code`, `security`, `plan`, `images` and `quick`. It matches words in your request, then weighs each model's size, abilities and likely speed on your computer. That's a good guess, not a guarantee. It never switches models by itself while you chat.
+
+## Delete a model
+
+```bash
+local-ai delete                 # choose from a list
+local-ai delete qwen            # a model with this in its name
+local-ai delete picture-maker   # the files local-ai downloaded to make pictures
+local-ai delete all             # every model
+```
+
+- It lists the files and the space you get back. Nothing is deleted until you type `delete` (or `delete all`), and it can't be undone.
+- If the file you first downloaded is still in Downloads, Desktop or Documents, it asks about that one separately. It often shares its disk space with the installed model, so the space only comes back when both are gone.
+- It stops the model first, and removes it from OpenCode's list after making a backup of the settings.
+- It never runs without a person at the keyboard, so `--yes` doesn't work here.
+- Models in LM Studio, Ollama and llama.cpp can be deleted. For other apps, use the app itself.
 
 ## Supported model apps
 

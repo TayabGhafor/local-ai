@@ -40,8 +40,9 @@ import urllib.request
 import zipfile
 import zlib
 
-VERSION = "1.3.1"
-WHATS_NEW = ["colab image lets you choose the Google card: automatic, L4 or T4",
+VERSION = "1.4.0"
+WHATS_NEW = ["local-ai delete removes a model and all its files for good, after a clear warning",
+             "colab image lets you choose the Google card: automatic, L4 or T4",
              "Online pictures carry on by themselves if the connection to Google drops",
              "It works with the new colab image command, which is a separate script: colab-image.py"]
 REPO = "TayabGhafor/local-ai"      # where updates come from
@@ -146,6 +147,13 @@ COMMANDS = {
     "setup-online": ("Set up", "setup online", "Prepare --online: sign in to Google Colab",
                      "Installs Google's Colab tool and signs you in, so local-ai image --online can use a Google graphics card.\n"
                      "Runs by itself the first time you use --online. Works on Linux and macOS with Python 3.12 or newer."),
+    "delete": ("Set up", "delete [MODEL|all]", "Delete a model and all its files for good, to free disk space",
+               "  local-ai delete                  choose from your models\n"
+               "  local-ai delete qwen             the model with this in its name\n"
+               "  local-ai delete picture-maker    the files local-ai downloaded to make pictures\n"
+               "  local-ai delete all              every model\n"
+               "It shows exactly what will be deleted and how much space you get back. Nothing happens until you type\n"
+               "the word delete. If the file you first downloaded is still in Downloads, it asks about that one too."),
     "tune": ("Set up", "tune", "Reset your models in OpenCode to the recommended settings",
              "REPLACES the conversation size, abilities and answer style saved for your local models.\n"
              "A backup is made first. Run 'local-ai start' afterwards to apply it."),
@@ -192,7 +200,7 @@ PHRASES = {
     "setup open-code": "setup", "open-code setup": "setup", "enable background": "enable-background",
     "disable background": "disable-background", "background enable": "enable-background",
     "background disable": "disable-background", "clear memory": "clear-memory", "llm setup": "llm-setup",
-    "setup llm": "llm-setup", "open-code test": "open-code-test", "open-code status": "open-code-status", "upgrade": "update", "chat": "run", "picture": "image", "images": "image",
+    "setup llm": "llm-setup", "open-code test": "open-code-test", "open-code status": "open-code-status", "upgrade": "update", "remove": "delete", "delete model": "delete", "remove model": "delete", "chat": "run", "picture": "image", "images": "image",
     "setup images": "setup-images", "setup online": "setup-online", "setup colab": "setup-online",
     "online setup": "setup-online", "online stop": "online-stop", "stop online": "online-stop", "setup image": "setup-images", "setup pictures": "setup-images",
     "image setup": "setup-images", "stats": "status",
@@ -587,6 +595,13 @@ def find_lms():
         if os.path.isfile(path):
             return path
     return shutil.which("lms")
+
+
+def lms_folder(lms):
+    """Where LM Studio keeps its models."""
+    home = os.path.dirname(os.path.dirname(lms))
+    setting = re.search(r'"downloadsFolder"\s*:\s*("(?:\\.|[^"\\])*")', read_text(os.path.join(home, "settings.json")))
+    return json.loads(setting.group(1)) if setting else os.path.join(home, "models")
 
 
 def lms_json(lms, *args):
@@ -2048,10 +2063,7 @@ def find_reader(lms):
     if saved and os.path.isfile(saved):
         return saved
     if lms:
-        folder = os.path.join(os.path.dirname(os.path.dirname(lms)), "models")
-        setting = re.search(r'"downloadsFolder"\s*:\s*("(?:\\.|[^"\\])*")', read_text(
-            os.path.join(os.path.dirname(os.path.dirname(lms)), "settings.json")))
-        folder = json.loads(setting.group(1)) if setting else folder
+        folder = lms_folder(lms)
         try:
             files = [x.get("path") or "" for x in lms_json(lms, "ls", "--llm")]
         except Problem:
@@ -2927,7 +2939,7 @@ def start_card(wanted=None, busy=None):
 
 def online_parts(lms):
     """What the Colab computer has to download. Uses the same kind of text reader as this computer."""
-    ours = os.path.basename(find_reader(lms) or "")
+    ours = os.path.basename(find_reader(lms) or read_state().get("reader_was") or "")
     reader = UNCENSORED_READER if re.search(r"uncensored|abliterated", ours, re.I) else READER
     return [{"name": p[0], "url": p[1].replace("/main/", "/%s/" % ONLINE_VERSIONS.get(p, "main")) + p[0], "size": p[2], "sha256": p[3]}
             for p in (ENGINES["linux-card"], DRAWER, DECODER, reader)]
@@ -3344,6 +3356,275 @@ def do_clear_memory(pc, models, lms, words):
     if others:
         print("Models in other apps (%s) must be closed in those apps." % ", ".join(others))
     steps("Next steps", [("local-ai start", "Start a model again")])
+
+
+PICTURES = "picture-maker"     # what the picture maker's own files are called in "local-ai delete"
+
+
+def short(path):
+    """A path that's easier to read, with ~ for the home folder."""
+    return "~" + path[len(HOME):] if path.startswith(HOME + os.sep) else path
+
+
+def files_in(folder):
+    return [os.path.join(place, name) for place, _, names in os.walk(folder) for name in names]
+
+
+def picture_files():
+    """Everything the picture maker downloaded, and its /image command in OpenCode."""
+    names = tuple(p[0] for p in (DRAWER, DECODER, READER))
+    files = [p for p in files_in(os.path.join(IMAGE_DIR, "models")) if os.path.basename(p).startswith(names)]
+    for folder in glob.glob(os.path.join(glob.escape(IMAGE_DIR), "engine-*")):
+        files += files_in(folder) if os.path.isdir(folder) else [folder]
+    if files and MARKER in read_text(image_command_path()):
+        files.append(image_command_path())
+    return files
+
+
+def lmstudio_files(m, lms):
+    """A model's files in LM Studio's model folder. Refuses anything outside that folder."""
+    root = os.path.realpath(lms_folder(lms))
+    name = next((x.get("path") or "" for x in lms_json(lms, "ls", "--llm") if x["modelKey"] == m["id"]), "")
+    path = os.path.normpath(os.path.join(root, *re.split(r"[\\/]", name))) if name else ""
+    folder = path if os.path.isdir(path) else os.path.dirname(path)
+    inside = os.path.relpath(os.path.realpath(folder), root).split(os.sep) if name and os.path.exists(path) else []
+    if len(inside) < 2 or inside[0] == "..":      # always PUBLISHER/MODEL/FILE
+        raise Problem("I couldn't find the files of %s, so I deleted nothing." % m["id"],
+                      "Delete it in the LM Studio app instead: open My Models, then choose Delete next to the model.")
+    if os.path.isdir(path):
+        return files_in(path)
+    try:
+        files = file_parts(path)
+    except Problem:         # some parts are missing already
+        files = [p for p in glob.glob(re.sub(r"-\d{5}-of-", "-*-of-", glob.escape(path))) if os.path.isfile(p)]
+    others = [os.path.join(folder, n) for n in os.listdir(folder) if n.lower().endswith(".gguf")]
+    helpers = [p for p in others if "mmproj" in os.path.basename(p).lower()]
+    if not set(others) - set(files) - set(helpers):     # the last model here, so its extras can go too
+        files += [p for p in helpers if p not in files] + files_in(os.path.join(folder, ".cache"))
+    return files
+
+
+def ollama_names(m, models):
+    """This model, and the roomier versions that local-ai made from it. They share the same files."""
+    base = re.sub(r":latest$", "", m["id"])
+    return [m["id"]] + [x["id"] for x in models if x["app"] == "ollama" and
+                        re.match(re.escape(base) + r"-\d+k(:latest)?$", x["id"])]
+
+
+def space_freed(files):
+    """How much space deleting these files gives back. A file that also exists elsewhere under another name frees nothing."""
+    found = {}
+    for path in files:
+        info = os.lstat(path)
+        found.setdefault((info.st_dev, info.st_ino), [info, set()])[1].add(path)
+    return sum(info.st_size for info, names in found.values() if len(names) >= info.st_nlink)
+
+
+def downloaded_originals(files):
+    """The files these models were installed from, if they're still in Downloads, Desktop or Documents."""
+    big = [p for p in files if re.search(r"\.(gguf|safetensors)$", p, re.I)]
+    same = {(os.stat(p).st_dev, os.stat(p).st_ino) for p in big if os.path.exists(p)}
+    alike = {(os.path.basename(p).lower(), os.path.getsize(p)) for p in big if os.path.exists(p)}
+    mine, found = {os.path.realpath(p) for p in files if not os.path.islink(p)}, []
+    for root in [os.path.join(HOME, n) for n in ("Downloads", "Desktop", "Documents")]:
+        depth = root.count(os.sep)
+        for folder, inside, names in os.walk(root):
+            inside[:] = [d for d in inside if not d.startswith(".") and d not in ("node_modules", "venv")] \
+                if folder.count(os.sep) - depth < 3 else []
+            for name in names:
+                path = os.path.join(folder, name)
+                if not re.search(r"\.(gguf|safetensors)$", name, re.I) or os.path.islink(path) or os.path.realpath(path) in mine:
+                    continue
+                info = os.stat(path)
+                if (info.st_dev, info.st_ino) in same or (name.lower(), info.st_size) in alike:
+                    found.append(path)
+    return found
+
+
+def forget_models(gone, left):
+    """Remove deleted models from local-ai's notes and from OpenCode's settings."""
+    pairs, state = [[m["app"], m["id"]] for m in gone], read_state()
+    changes = {"times": {k: v for k, v in (state.get("times") or {}).items() if not any(":%s:" % i in k + ":" for _, i in pairs)},
+               "files": {k: v for k, v in (state.get("files") or {}).items() if ["llamacpp", k] not in pairs}}
+    if state.get("last") in pairs:
+        changes["last"] = None
+    if state.get("reader") and not os.path.isfile(state["reader"]):     # online pictures go on using the same kind of reader
+        changes.update(reader=None, reader_was=os.path.basename(state["reader"]))
+    change_state(**{k: v for k, v in changes.items() if v or k in state})
+    if not os.path.isfile(settings_path()):
+        return
+    names = {"%s/%s" % tuple(p) for p in pairs}
+
+    def edit(settings):
+        providers = settings.get("providers") if isinstance(settings.get("providers"), dict) else {}
+        for app, name in pairs:
+            entries = (providers.get(app) or {}).get("models") or {}
+            if entries.pop(name, None) is not None and not entries:
+                del providers[app]
+        for key in ("model", "small_model"):
+            if settings.get(key) in names:
+                del settings[key]
+        spare = next((m for m in left if m["fits"] and in_opencode(m, settings)), None)
+        for name, agent in (settings.get("agents") or {}).items():
+            if isinstance(agent, dict) and agent.get("model") in names:
+                del agent["model"]
+                if name == "title" and spare:       # chat titles stay on this computer
+                    agent["model"] = "%s/%s" % (spare["app"], spare["id"])
+    try:
+        before = load_settings()
+        if change_opencode(edit, quiet=True) != before:
+            print("  %s Removed from OpenCode's list. Restart OpenCode if it's open" % mark("ok"))
+    except Problem as problem:
+        note("OpenCode's settings weren't changed: %s" % problem)
+
+
+def choose_to_delete(models, extra, lms, words):
+    """Which models to delete. Never guesses: a job such as "code" doesn't count as a name."""
+    everything = models + extra
+    if not words:
+        if models:
+            show_models(models, running_pairs(lms))
+        else:
+            heading("Your models")
+        for i, m in enumerate(extra, len(models) + 1):
+            print("  %d. %s\n       %.1f GB, the files local-ai downloaded to make pictures on this computer" % (i, m["id"], m["size"] / GB))
+        words = input('\nWhich one do you want to delete? Type a number or a name, or "all" (Enter to cancel): ').strip()
+        if not words:
+            return []
+    if words.lower() == "all":
+        return everything
+    if words.isdigit():
+        if 1 <= int(words) <= len(everything):
+            return [everything[int(words) - 1]]
+        raise Problem("there's no model number %s." % words, ("local-ai delete", "Choose from the list"))
+    found = [m for m in everything if m["id"].lower() == words.lower()] or [m for m in everything if words.lower() in m["id"].lower()]
+    if len(found) != 1:
+        raise Problem("'%s' matches %s." % (words, "more than one model: " + ", ".join(m["id"] for m in found) if found else "none of your models"),
+                      ("local-ai delete", "Choose from the list"))
+    return found
+
+
+def do_delete(pc, models, lms, words):
+    """Delete models for good, after a clear warning."""
+    if not interactive():
+        raise Problem("deleting needs someone at the keyboard, so I deleted nothing.",
+                      "Type local-ai delete in a Terminal, without --yes.")
+    files = picture_files()
+    extra = [{"app": "pictures", "id": PICTURES, "size": space_freed(files)}] if files else []
+    if not models and not extra:
+        raise Problem("there are no models to delete.", TIP_INSTALL)
+    chosen = choose_to_delete(models, extra, lms, words)
+    if not chosen:
+        return cancelled()
+    others = [m for m in chosen if m["app"] not in MANAGED and m["app"] != "pictures"]
+    if others and len(others) == len(chosen):
+        raise Problem("%s belongs to another app (%s), so I can't delete it." % (others[0]["id"], app_name(others[0])), "Delete it in that app.")
+    chosen = [m for m in chosen if m not in others]
+
+    # Find everything first. Nothing is deleted until all of it is known.
+    plan, ollama = [], []
+    for m in chosen:
+        if m["app"] == "ollama":
+            ollama += [n for n in ollama_names(m, models) if n not in ollama]
+            continue
+        plan.append((m, files if m["app"] == "pictures" else lmstudio_files(m, lms) if m["app"] == "lmstudio" else
+                     file_parts(read_state()["files"][m["id"]]["path"])))
+    paths = list(dict.fromkeys(p for _, group in plan for p in group))
+    reader = os.path.realpath(read_state().get("reader") or "")
+    if picture_running() and (any(m["app"] == "pictures" for m in chosen) or reader in paths):
+        raise Problem("a picture is being made with these files right now.", "Wait until it's finished, then try again.")
+    ids = {(m["app"], m["id"]) for m in chosen} | {("ollama", n) for n in ollama}
+    active = [x for x in running(lms) if (x["app"], x["id"]) in ids]
+
+    heading("This will be deleted")
+    for m, group in plan:
+        print("  %s  (%.1f GB, %s)" % (paint(m["id"], "bold"), sum(os.lstat(p).st_size for p in group) / GB,
+                                       "%d files" % len(group) if len(group) > 1 else "1 file"))
+        for path in sorted(group, key=lambda p: -os.lstat(p).st_size)[:3]:
+            print("    " + short(path))
+        if len(group) > 3:
+            print("    and %d smaller files" % (len(group) - 3))
+        if m["app"] == "llamacpp":
+            print("    " + paint("This is the file you downloaded yourself", "yellow"))
+    for name in ollama:
+        print("  %s  (Ollama, up to %.1f GB)" % (paint(name, "bold"), next(m["size"] for m in models if m["app"] == "ollama" and m["id"] == name) / GB))
+    for x in active:
+        print("  %s %s is running, so it will be stopped first" % (mark("warn"), x["id"]))
+    if reader in paths:
+        print("  %s Making pictures on this computer needs this file, so it would have to be downloaded again" % mark("warn"))
+    if others:
+        note("Left alone, because they belong to other apps: " + ", ".join(m["id"] for m in others))
+
+    originals = downloaded_originals(paths)
+    if originals:
+        heading("The file you downloaded is still here too")
+        for path in originals:
+            print("  %s  (%.1f GB)" % (short(path), os.path.getsize(path) / GB))
+        gain = space_freed(paths + originals) - space_freed(paths)
+        print("  If you keep it, %.1f GB stays in use, but you can install the model again without downloading it." % (gain / GB))
+        if ask("Delete it too? [y/N] ").lower() in ("y", "yes"):
+            paths += originals
+        else:
+            originals = []
+
+    freed = space_freed(paths) + sum(m["size"] for m in chosen if m["app"] == "ollama")
+    word = "delete all" if len(chosen) > 1 else "delete"
+    print("\n%s This can't be undone. The files don't go to the trash." % paint("WARNING:", "red"))
+    print("%s Your chats, pictures and apps are kept." % ("It frees %s%.1f GB." % ("up to " if ollama else "about ", freed / GB)
+                                                          if freed > GB / 20 else "It frees almost no space, because the other copy stays."))
+    if ask('Type "%s" to go ahead (Enter to cancel): ' % word).lower().strip("\"' ") != word:
+        return cancelled()
+
+    print()
+    if active:
+        stop_items(active, lms)
+    before, stuck = shutil.disk_usage(HOME).free, []
+    with Loader("Deleting", quiet=True) if terminal_works() else contextlib.suppress():
+        for path in paths:
+            try:
+                os.remove(path)
+            except FileNotFoundError:
+                pass
+            except OSError as error:
+                stuck.append("%s (%s)" % (path, error.strerror))
+        for name in ollama:
+            request = urllib.request.Request(server_url(OLLAMA_PORT) + "/api/delete", json.dumps({"model": name}).encode(),
+                                             {"Content-Type": "application/json"}, method="DELETE")
+            try:
+                urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=60).close()
+            except OSError as error:
+                stuck.append("%s in Ollama (%s)" % (name, error))
+        # Tidy up folders that are empty now. rmdir never removes a folder with something in it.
+        tops = [IMAGE_DIR] + ([os.path.realpath(lms_folder(lms))] if lms else [])
+        for folder in sorted({os.path.dirname(p) for p in paths if p not in originals}, key=len, reverse=True):
+            while any(folder.startswith(top + os.sep) for top in tops):
+                with contextlib.suppress(OSError):
+                    os.rmdir(folder)
+                if os.path.isdir(folder):
+                    break
+                folder = os.path.dirname(folder)
+        with contextlib.suppress(OSError):
+            os.rmdir(IMAGE_DIR)
+    gone = [m for m, group in plan if not any(os.path.lexists(p) for p in group)]
+    gone += [{"app": "ollama", "id": n} for n in ollama if not any(s.startswith(n + " in Ollama") for s in stuck)]
+    for m in gone:
+        print("  %s Deleted %s" % (mark("ok"), m["id"]))
+    left = [m for m in models if (m["app"], m["id"]) not in {(g["app"], g["id"]) for g in gone}]
+    forget_models([m for m in gone if m["app"] != "pictures"], left)
+    if stuck:
+        raise Problem("some files couldn't be deleted:\n  " + "\n  ".join(stuck[:5]), "Close the app that uses them, then run local-ai delete again.")
+    if lms and any(m["app"] == "lmstudio" for m in gone):
+        names = {m["id"] for m in gone}
+        if not wait_for(lambda: not names & {m["id"] for m in lmstudio_models(lms)}, 20):
+            note("LM Studio may still show it until you restart LM Studio.")
+    now = shutil.disk_usage(HOME).free
+    done("Deleted. Free space: %.1f GB before, %.1f GB now" % (before / GB, now / GB))
+    if background_on() and not left:
+        background(False)
+        print("  The start at login is off too, because there are no models left.")
+    elif background_on() and not read_state().get("last"):
+        note("Start another model once, so local-ai knows which one to start at login.")
+    steps("Next steps", [TIP_LIST, TIP_START] if left else [TIP_INSTALL])
 
 
 def do_llm_setup(pc, models, lms, words):
@@ -3832,7 +4113,8 @@ def do_guide():
         ('local-ai start "explain this screenshot"', "Describe the job and let it choose"),
         ("local-ai start 2 --alongside", "Run a second model at the same time"),
         ('local-ai llm-setup "/path/to/model.gguf"', "Install one exact file"),
-        ("local-ai stop all", "Stop everything")])
+        ("local-ai stop all", "Stop everything"),
+        ("local-ai delete", "Delete a model and free its disk space")])
     steps("Jobs for start and recommend", [(name, meaning) for name, (meaning, _) in JOBS.items()])
     steps("Options", list(OPTIONS.items()) + [(k, "with image: " + v) for k, v in PICTURE_OPTIONS.items()])
     steps("If something goes wrong", [
@@ -3989,14 +4271,14 @@ def power_up(pc, ports):
         steps("Next steps", [TIP_STATUS, TIP_GUIDE])
 
 
-ACTIONS = {"start": do_start, "stop": do_stop, "clear-memory": do_clear_memory, "llm-setup": do_llm_setup,
+ACTIONS = {"start": do_start, "stop": do_stop, "clear-memory": do_clear_memory, "delete": do_delete, "llm-setup": do_llm_setup,
            "setup": do_setup, "tune": do_tune, "enable-background": do_enable_background,
            "disable-background": do_disable_background, "health": do_health, "status": do_status, "test": do_test,
            "open-code-status": do_open_code_status, "open-code-test": do_open_code_test, "list": do_list,
            "recommend": do_recommend, "run": do_run, "image": do_image,
            "setup-images": do_setup_images, "setup-online": do_setup_online, "online-stop": do_online_stop}
-TAKES_WORDS = ("run", "image", "start", "stop", "llm-setup", "recommend")
-WITHOUT_MODELS = ("run", "image", "setup-images", "setup-online", "online-stop", "stop", "clear-memory", "llm-setup", "disable-background", "health", "status", "open-code-status")
+TAKES_WORDS = ("delete", "run", "image", "start", "stop", "llm-setup", "recommend")
+WITHOUT_MODELS = ("delete", "run", "image", "setup-images", "setup-online", "online-stop", "stop", "clear-memory", "llm-setup", "disable-background", "health", "status", "open-code-status")
 
 
 def find_command(words):
