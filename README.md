@@ -202,7 +202,7 @@ Then:
 
 | Command | What it does |
 | --- | --- |
-| `colab image` | Choose the quality, style, person, light, shape and 1 to 8 pictures with the arrow keys |
+| `colab image` | Choose the quality, style, person, light, shape, 1 to 8 pictures and the Google card with the arrow keys |
 | `colab image "a red bicycle by a lake" --quality high --style anime --count 4 --yes` | The same without questions |
 | `colab status` | Shows whether the card is on and how many units are left |
 | `colab stop` | Switches the card off now. Ctrl+C while drawing also does this |
@@ -216,7 +216,7 @@ Then:
 | High | 1024 x 1024 | 33 seconds | 84 seconds |
 | Ultra | 1536 x 1536 | 80 to 90 seconds | about 4 minutes (estimate) |
 
-Google decides which card you get. The time shown improves as the command learns your real times. Everyone chosen under Person is drawn as an adult, and descriptions that mix sexual words with words for children are refused. Linux and macOS only (macOS is untested). `local-ai update` doesn't update this script: download the newest files and run `python3 colab-image.py` again.
+**Google card:** *Automatic* takes an L4 if one is free, otherwise a T4. If you choose *L4* or *T4* (`--card l4`), it only uses that one. Changing cards takes about 3 minutes, because the new card has to get the model. L4 cards are often all in use; the screen then tells you, and you can try again or choose T4. The time shown improves as the command learns your real times. Everyone chosen under Person is drawn as an adult, and descriptions that mix sexual words with words for children are refused. Linux and macOS only (macOS is untested). `local-ai update` doesn't update this script: download the newest files and run `python3 colab-image.py` again.
 
 ## Choose a model for the job
 

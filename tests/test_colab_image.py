@@ -46,7 +46,7 @@ class ColabImage(unittest.TestCase):
         return out.getvalue()
 
     def helper(self, stage="ready"):
-        return mock.Mock(card=lambda: "T4", look=lambda: stage, fresh=lambda: True, process=None)
+        return mock.Mock(card=lambda: "T4", look=lambda: stage, fresh=lambda: True, process=None, want=lambda card, now=True: True)
 
     def test_directions(self):
         chosen = dict(self.m.START, style="Anime", person="Woman", light="Golden sunset")
@@ -69,7 +69,7 @@ class ColabImage(unittest.TestCase):
 
     def test_screen(self):
         chosen = dict(self.m.START)
-        self.keys("right", "down", "enter", "down", "enter", "down", "right", "up", None, "down", "down", "down", "down", "4", "down", "enter")
+        self.keys("right", "down", "enter", "down", "enter", "down", "right", "up", None, "down", "down", "down", "down", "4", "down", "down", "enter")
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             answer = self.m.choose_settings("a fox", chosen, lambda: ("ready", 0), self.helper())
@@ -120,6 +120,24 @@ class ColabImage(unittest.TestCase):
             broken = True
             with self.assertRaisesRegex(self.ai.Problem, "1 of 2 pictures"):
                 self.m.make("a cat", dict(self.m.START), [1, 2], self.helper(), "cat.png")
+
+    def test_card_choice(self):
+        h, started = self.m.Helper(), []
+        h.start = lambda: started.append(h.wanted)
+        h.look = lambda: stage
+        stage = "card"
+        self.assertFalse(h.want("L4"))                  # Google is still starting the first card
+        stage, h.events = "ready", [(0, {"stage": "card", "card": "T4"})]
+        self.assertFalse(h.want("L4", now=False))       # still browsing the list
+        self.assertTrue(h.want("L4"))
+        self.assertTrue(h.want("L4"))
+        self.assertEqual(started, ["L4"])
+        h.events = [(0, {"stage": "card", "card": "L4"})]
+        self.assertTrue(h.want("Automatic"))            # the card that's on is fine
+        self.assertEqual(started, ["L4"])
+        self.assertTrue(h.want("T4"))
+        self.assertEqual(started, ["L4", "T4"])
+        self.assertEqual(self.m.given({"card": "l4"})["card"], "L4")
 
     def test_ctrl_c(self):
         """Stopping while pictures are being drawn also switches the card off."""

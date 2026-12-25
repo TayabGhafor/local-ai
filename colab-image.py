@@ -22,7 +22,7 @@ import tempfile
 import threading
 import time
 
-VERSION = "1.0.0"
+VERSION = "1.1.1"
 HERE = os.path.dirname(os.path.realpath(__file__))
 OWNER = "colab-image launcher"      # marks the file this script created
 
@@ -64,9 +64,11 @@ LIGHT = {"As described": "", "Soft daylight": "soft daylight", "Golden sunset": 
          "Night with neon": "night, glowing neon lights", "Cinematic": "dramatic cinematic lighting"}
 SHAPE = {"Square": "1:1", "Wide": "3:2", "Tall": "2:3"}
 COUNT = {str(n): "" for n in range(1, 9)}
+CARD = {"Automatic": "L4 if one is free, otherwise T4", "L4": "about 2.5 times faster, 2.7 units an hour, often busy",
+        "T4": "slower, 1.3 units an hour, usually free"}
 FIELDS = {"quality": ("Quality", QUALITY), "style": ("Style", STYLE), "person": ("Person", PERSON), "light": ("Light", LIGHT),
-          "shape": ("Shape", SHAPE), "count": ("Pictures", COUNT)}
-START = {"quality": "High", "style": "Real photo", "person": "As described", "light": "As described", "shape": "Square", "count": "1"}
+          "shape": ("Shape", SHAPE), "count": ("Pictures", COUNT), "card": ("Google card", CARD)}
+START = {"quality": "High", "style": "Real photo", "person": "As described", "light": "As described", "shape": "Square", "count": "1", "card": "Automatic"}
 # Seconds for one picture on Colab's T4 card (Ultra is an estimate). Your own times replace these.
 SECONDS = {"Draft": 16, "Standard": 40, "High": 84, "Ultra": 260}
 CARD_SECONDS, MODEL_SECONDS = 45, 125
@@ -227,7 +229,7 @@ def about_choice(name, value):
     """A short explanation to show beside a choice."""
     if name == "quality":
         return "%d x %d, %s" % (QUALITY[value][0], QUALITY[value][0], QUALITY[value][3])
-    return {"shape": SHAPE.get(value, "")}.get(name, "")
+    return {"shape": SHAPE.get(value, ""), "card": CARD.get(value, "")}.get(name, "")
 
 
 def ask_description(now=""):
@@ -307,6 +309,7 @@ class Progress:
     def __init__(self, count, each, card=0, model=0):
         self.count, self.each, self.card, self.model = count, each, card, model
         self.stage, self.step, self.number, self.part = "card" if card else "model" if model else "draw", 0, 1, None
+        self.busy = None
         self.saved, self.area, self.begin = 0, Area(), time.monotonic()
         self.stage_begin, self.draw_begin, self.step_time = self.begin, None, self.begin
         self.fancy, self.stopped, self.thread = ai.terminal_works(), threading.Event(), None
@@ -355,7 +358,7 @@ class Progress:
             word = "".join("\033[38;5;%dm%s" % (223 if abs(i - shine) < 2 else 209, c) for i, c in enumerate(word)) + "\033[0m"
         part = min(max(spent / (spent + left), 0), 0.99)
         full = int(part * 28)
-        where = {"card": "starting the card", "model": "getting the model ready", "copy": "copying",
+        where = {"card": "no free %s yet, trying again" % self.busy["card"] if self.busy else "starting the card", "model": "getting the model ready", "copy": "copying",
                  "connect": "Google is slow to answer, trying again" if time.monotonic() - self.stage_begin > 20 else "a few seconds"}.get(
             self.stage, "step %d of %d" % (min(self.step + 1, ai.STEPS), ai.STEPS))
         if self.count > 1 and self.stage in ("draw", "finish"):
@@ -402,7 +405,7 @@ def question(prompt="", size=(512, 512), seeds=()):
             "sigmas": [float(x) for x in ai.SIGMAS.split(",")], "idle": ai.ONLINE_IDLE * 60}
 
 
-def get_ready():
+def get_ready(wanted=None):
     """Runs in the background: start the card and load the model. Writes one line for each event."""
     def tell(**what):
         print("LA:" + json.dumps(what), flush=True)
@@ -411,7 +414,7 @@ def get_ready():
     try:
         begin = time.monotonic()
         with contextlib.redirect_stdout(sys.stderr):
-            card = ai.start_card()
+            card = ai.start_card(wanted, lambda kind: tell(stage="busy", card=kind))
         tell(stage="card", card=card, seconds=time.monotonic() - begin)
         begin = time.monotonic()
         for event in ai.online_events(question()):
@@ -426,13 +429,28 @@ class Helper:
     """Starts the card and the model in the background, while you're still choosing."""
     def __init__(self):
         self.process, self.events, self.read, self.log, self.ended = None, [], 0, None, 0
+        self.wanted, self.asked, self.asked_at = "Automatic", None, 0
+
+    def want(self, card, now=True):
+        """Change to this kind of card. Returns False if that has to wait a moment."""
+        if card != self.asked:
+            self.asked, self.asked_at = card, time.monotonic()
+        if card == self.wanted:
+            return True
+        # Don't interrupt Google while it's starting a card, and wait until the person has stopped browsing the list.
+        if self.look() == "card" or not (now or time.monotonic() - self.asked_at > 1.5):
+            return False
+        self.wanted, on = card, self.event("card")
+        if not on or self.event("error") or card not in ("Automatic", on["card"]):
+            self.start()
+        return True
 
     def start(self):
         self.stop()
         handle, self.log = tempfile.mkstemp(suffix=".log")
         self.events, self.read, self.ended, self.begin = [], 0, 0, time.monotonic()
         with os.fdopen(handle, "wb") as out:
-            self.process = subprocess.Popen([sys.executable, "-I", os.path.realpath(__file__), "get-ready"], stdin=subprocess.DEVNULL,
+            self.process = subprocess.Popen([sys.executable, "-I", os.path.realpath(__file__), "get-ready"] + [self.wanted] * (self.wanted != "Automatic"), stdin=subprocess.DEVNULL,
                                             stdout=out, stderr=subprocess.DEVNULL, start_new_session=True)
 
     def look(self):
@@ -446,7 +464,7 @@ class Helper:
             for row in text.splitlines():
                 if row.startswith("LA:"):
                     self.events.append((time.monotonic(), json.loads(row[3:])))
-        stages = [e["stage"] for _, e in self.events]
+        stages = [e["stage"] for _, e in self.events if e["stage"] != "busy"]
         if "error" in stages:
             return "error"
         if "ready" in stages:
@@ -463,7 +481,7 @@ class Helper:
     def card(self):
         """The kind of card, once it's on. T4 until then, as the careful guess."""
         event = self.event("card")
-        return event["card"] if event else "T4"
+        return event["card"] if event else "T4" if self.wanted == "Automatic" else self.wanted
 
     def when(self, stage):
         return next((t for t, e in self.events if e["stage"] == stage), None)
@@ -533,6 +551,10 @@ def make(description, chosen, seeds, helper, output=None):
     for path in paths:
         if os.path.exists(path):
             raise Problem("there's already a file at: " + path, "Choose another name with --output")
+    if not helper.want(chosen["card"]):
+        with ai.Loader("Waiting for Google, then changing to the card you chose", quiet=True) if ai.terminal_works() else contextlib.suppress():
+            while not helper.want(chosen["card"]):
+                time.sleep(0.3)
     if not helper.fresh() and not (helper.process and helper.look() in ("card", "model")):
         helper.start()
     stage = helper.look()
@@ -563,6 +585,7 @@ def make(description, chosen, seeds, helper, output=None):
                     if now == "model" and progress.stage == "card":
                         progress.move("model")
                         progress.say("  %s The Google card is on (%s)" % (ai.mark("ok"), helper.event("card")["card"]))
+                    progress.busy = helper.event("busy")
                     progress.part = helper.part()
                     time.sleep(0.3)
                 for name, event in (("card", "card"), ("model", "ready")):
@@ -639,6 +662,14 @@ def given(options):
     return chosen
 
 
+def window_closed(*signal_details):
+    """Closing the Terminal window works like Ctrl+C. There's nowhere left to print."""
+    for number in (signal.SIGHUP, signal.SIGTERM):
+        signal.signal(number, signal.SIG_IGN)
+    sys.stdout = sys.stderr = open(os.devnull, "w")
+    raise KeyboardInterrupt
+
+
 def do_image(words, options):
     chosen, description = given(options), words
     if "seed" in options and not options["seed"].isdigit():
@@ -653,7 +684,10 @@ def do_image(words, options):
     was_on = bool(ai.card_recent())
     if here:
         ai.box("\u273b COLAB IMAGE", [ai.IMAGE_NAME + ", on a graphics card in your Google Colab account", "Your descriptions and pictures go through Google"])
+    for number in (signal.SIGHUP, signal.SIGTERM):
+        signal.signal(number, window_closed)
     try:
+        helper.wanted = chosen["card"]
         helper.start()
         if here:
             print(paint("\n  Your Google card is starting in the background while you choose.", "grey"))
@@ -662,9 +696,20 @@ def do_image(words, options):
         while True:
             if here and not repeat:
                 def status():
+                    settled = helper.want(chosen["card"], now=False)
                     stage, wait = helper.look(), helper.wait()
                     text = {"card": "Starting a Google card", "model": "Getting the picture model ready", "ready": "The Google card is ready",
-                            "error": "The Google card has a problem. Choose Make to see it"}[stage]
+                            "error": ""}[stage]
+                    if stage == "error":
+                        text = helper.event("error")["text"].split("\n")[0] + " Press m to try again, or change the card"
+                    elif stage == "card" and helper.wanted != "Automatic":
+                        text = "Starting a Google %s card" % helper.wanted
+                        if helper.event("busy"):
+                            text = "Google has no free %s card yet, trying again" % helper.wanted
+                    elif stage == "ready":
+                        text = "The Google card is ready (%s)" % helper.card()
+                    if not settled:
+                        text += ". Next: " + chosen["card"]
                     if stage in ("card", "model"):
                         return "%s %s, about %s left" % (accent(Progress.STAR[int(time.time() * 2) % 10]), text, ai.clock(wait)), wait
                     return "%s %s" % (ai.mark("ok" if stage == "ready" else "warn"), text), wait
@@ -691,6 +736,7 @@ def do_image(words, options):
                 if pick("What next?", {"Try again": "", "Finish": ""}) != "Try again":
                     return
                 helper.start()
+                repeat = False      # show the settings again, so the card can be changed
                 continue
             drawing = False
             options.pop("seed", None)
@@ -823,8 +869,8 @@ COMMANDS = {"image": do_image, "images": do_image, "status": do_status, "stop": 
 
 def main():
     args, words, options = sys.argv[1:], [], {}
-    if args == ["get-ready"]:
-        return get_ready()
+    if args[:1] == ["get-ready"]:
+        return get_ready(*args[1:])
     while args:
         a = args.pop(0)
         name = a[2:].split("=")[0]

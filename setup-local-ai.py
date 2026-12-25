@@ -41,7 +41,8 @@ import zipfile
 import zlib
 
 VERSION = "1.3.1"
-WHATS_NEW = ["Online pictures carry on by themselves if the connection to Google drops",
+WHATS_NEW = ["colab image lets you choose the Google card: automatic, L4 or T4",
+             "Online pictures carry on by themselves if the connection to Google drops",
              "It works with the new colab image command, which is a separate script: colab-image.py"]
 REPO = "TayabGhafor/local-ai"      # where updates come from
 MARKER = "local-ai launcher"       # marks files this script created
@@ -2880,19 +2881,27 @@ def set_up_online():
     return True
 
 
-def start_card():
-    """Make sure our own graphics card is on. Returns its name."""
+def start_card(wanted=None, busy=None):
+    """Make sure our own graphics card is on. Returns its name. wanted: only this kind of card will do.
+    busy: called with the kind of card each time Google has none free."""
     with Loader("Connecting to Google Colab", quiet=True):
         worked, text = online("sessions")
     card = our_card(text)
-    if card:
+    if card and wanted in (None, card):
         return card
+    if card:        # Google allows one card at a time, so the other kind has to go first
+        with Loader("Switching the %s card off" % card, quiet=True):
+            online("stop", "-s", ONLINE_NAME)
+            text = online("sessions")[1]
+        if our_card(text):
+            raise Problem("the %s card is still on, so I couldn't start the %s card." % (card, wanted), "Try again in a minute.")
+        change_state(online_card=None, online_busy=None)
     if not signed_in(text):
         raise Problem("you're not signed in to Google Colab.", ("local-ai setup online", "Sign in"))
     others, details = re.findall(r"^\[.*Hardware: (?!CPU)(\S+)", text, re.M), ""
     with Loader("Starting a graphics card", "online:card") as loader:
-        for _ in range(2):
-            for card in ONLINE_CARDS:
+        for _ in range(3 if wanted else 2):
+            for card in (wanted,) if wanted else ONLINE_CARDS:
                 loader.text = "Starting a graphics card (%s)" % card
                 worked, details = online("new", "-s", ONLINE_NAME, "--gpu", card, timeout=300)
                 if "READY" in details or our_card(online("sessions")[1]):
@@ -2900,6 +2909,8 @@ def start_card():
                     return card
                 if "precondition" in details:       # Google won't allow another card now
                     break
+                if busy:
+                    busy(card)
             if "precondition" in details:
                 break
             time.sleep(10)
@@ -2907,6 +2918,9 @@ def start_card():
         raise Problem("Google won't start another graphics card, because one (%s) is already on in your account." % others[0],
                       "If you don't need it, open https://colab.research.google.com, choose Runtime > Manage sessions, and end it.",
                       ("local-ai image", "Make the picture on this computer instead"))
+    if wanted and "precondition" not in details:
+        raise Problem("Google has no free %s card right now.\n  Details: %s" % (wanted, plain(details)[-250:]),
+                      "Try again in a few minutes, or choose another card.")
     raise Problem("Google has no free graphics card right now.\n  Details: " + plain(details)[-250:], "Try again in a few minutes.",
                   ("local-ai image", "Make the picture on this computer instead"))
 

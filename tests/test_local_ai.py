@@ -784,6 +784,19 @@ class Online(unittest.TestCase):
         with open(w.log) as f:
             return [x for x in map(json.loads, f) if x[0] == name]
 
+    def test_wanted_card(self):
+        other = "[mine] y | Hardware: CPU | Shape: Standard\n"
+        w = self.world(sessions=other + "[local-ai] x | Hardware: T4 | Shape: Standard\n")
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(w.m.start_card(), "T4")            # any card will do
+            self.assertEqual(w.m.start_card("L4"), "L4")        # changes our own card only
+            self.assertEqual([c[-1] for c in self.calls(w, "stop")], ["local-ai"])
+            w, busy = self.world(allowed="T4"), []
+            with self.assertRaisesRegex(w.m.Problem, "no free L4 card"):
+                w.m.start_card("L4", busy.append)
+            self.assertEqual(busy, ["L4"] * 3)
+            self.assertEqual({c[-1] for c in self.calls(w, "new")}, {"L4"})     # never quietly another card
+
     def test_picture(self):
         w = self.world(allowed="T4")
         text = "a \"cat\" 'and' \\ {dog} \u00e9 $(ls) ''' \"\"\" x"
