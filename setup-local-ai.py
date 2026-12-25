@@ -151,7 +151,7 @@ COMMANDS = {
             "  local-ai ide all             connect all of them\n"
             "  local-ai ide remove          disconnect an editor\n"
             "It adds Continue, a free chat add-on, to the editor and connects it to the model on this computer.\n"
-            "The editor's own settings and its own AI stay as they are."),
+            "The editor's own settings and its own AI are kept."),
     "setup-images": ("Set up", "setup images", "Download the picture model and add /image to OpenCode",
                      "Downloads what's missing: up to 9.9 GB, or 4.9 GB if you already have the text reader in LM Studio.\n"
                      "It carries on where it stopped if you're cut off, and checks every file."),
@@ -4139,7 +4139,9 @@ def do_ide(pc, models, lms, words):
     print("  %s Connect it to %s, on this computer only" % (mark("ok"), m["id"]))
     if not ready:
         print("  %s Start %s" % (mark("ok"), m["id"]))
-    print("  Your editor's own settings, add-ons and AI stay as they are.")
+    print("  Your editor's own settings, add-ons and AI are kept. But Continue uses the keys Ctrl+L and Ctrl+I,")
+    print("  so in some editors those will open Continue instead of the editor's own AI.")
+    print("  Good to know: Continue's makers no longer update it. It works today, but may stop working one day.")
     if not yes("\nGo ahead?"):
         return cancelled()
 
@@ -4169,8 +4171,10 @@ def do_ide(pc, models, lms, words):
             "     Ctrl+Shift+P (Cmd+Shift+P on a Mac), type Show Continue and press Enter.",
             "3. If it asks for an API key, close that box. You don't need one.",
             '4. Under the message box, check the model name. It should end with "(local)".',
-            "5. Type your question. Chat is for questions. Agent can also read and change your files, and\n"
-            "     asks you to accept each change. You switch between them at the bottom left of the box."])
+            "5. Type your question. Chat is for questions. Agent can also read and change your files. You\n"
+            "     switch between them at the bottom left of the box.",
+            "6. When Agent changes a file, wait until you see the red and green lines, then click Accept.\n"
+            "     If you accept sooner, nothing changes."])
         if not on_card(m, pc):
             print("\n  Without a graphics card, the first answer can take a minute or two. Later ones are quicker.")
         print("  The model has to be running: after a restart, type local-ai start.")

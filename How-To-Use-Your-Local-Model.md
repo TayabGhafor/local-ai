@@ -99,7 +99,7 @@ Many models "think" before they answer, so a pause is normal.
 4. If it asks for an API key, close that box.
 5. Check that the model name ends with **(local)**, then type your question.
 
-**Chat** is for questions. **Agent** can also change your files, and you accept or reject each change. You switch at the bottom left of the message box. The first answer can take a minute or two. To undo this, type `local-ai ide remove`.
+**Chat** is for questions. **Agent** can also change your files, and you accept or reject each change. Wait until you see the red and green lines before you click **Accept**; if you accept sooner, nothing changes. You switch at the bottom left of the message box. The first answer can take a minute or two. To undo this, type `local-ai ide remove`.
 
 ## 5. Answer approval prompts safely
 

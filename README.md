@@ -256,10 +256,11 @@ It adds [Continue](https://github.com/continuedev/continue), a free and open-sou
 | VS Code Insiders, Windsurf, VSCodium | Automatic, in the same way, but not tested yet |
 | Zed, JetBrains | By hand. `local-ai ide` tells you where to click, because they have their own LM Studio setting |
 
-- **Chat** answers questions. **Agent** can also read and change your files, and shows each change for you to accept or reject.
+- **Chat** answers questions. **Agent** can also read and change your files, and shows each change for you to accept or reject. Wait until you see the red and green lines before you accept: if you accept sooner, nothing changes, even though Continue says it edited the file.
 - The model has to be running. After a restart, type `local-ai start`.
 - Without a graphics card, the first answer can take a minute or two. Later ones are quicker.
-- Your editor's own settings and its own AI (Copilot, Cursor, Gemini) aren't changed. That AI still works online, so use Continue for private work.
+- Continue uses the keys `Ctrl+L` and `Ctrl+I`. In some editors, those will open Continue instead of the editor's own AI.
+- Your editor's own settings and its own AI (Copilot, Cursor, Gemini) are kept. That AI still works online, so use Continue for private work.
 - Continue's makers released a final version in 2026 and no longer update it. It works today, but a future editor update could break it.
 - Why not the editor's own chat? Cursor sends requests through its servers, and Antigravity's model list is fixed. VS Code's chat can use local models, but it sends about nine times more instructions, which takes many minutes to read without a graphics card.
 
