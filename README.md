@@ -9,6 +9,8 @@ You download a model file. `local-ai` installs it in LM Studio, Ollama or llama.
 - **Made for Linux, macOS and Windows.** See [how it's tested](#how-its-tested).
 - **One file:** it only needs Python 3.8 or newer.
 
+**Website:** [tayabghafor.github.io/local-ai](https://tayabghafor.github.io/local-ai/)
+
 ## Quick start
 
 **1. Install these first**
@@ -19,7 +21,7 @@ You download a model file. `local-ai` installs it in LM Studio, Ollama or llama.
 
 **2. Install the command (first time only)**
 
-Download this repository, open a Terminal in its folder, and run:
+[Download local-ai](https://github.com/TayabGhafor/local-ai/archive/refs/heads/main.zip), unzip it, open a Terminal in its folder, and run:
 
 ```bash
 python3 setup-local-ai.py     # Linux, macOS
@@ -127,8 +129,6 @@ While a command works, a moving line shows what it's doing, the time so far and,
 ### Updates
 
 `local-ai update` downloads the newest version from GitHub, checks that it runs on your computer, and only then replaces the old one. Your models and settings are kept. Only `local-ai update`, the picture model's download and `--online` go online, and it never checks for updates by itself.
-
-While this repository is private, updating also needs [GitHub's command-line tool](https://cli.github.com), signed in to an account that has access.
 
 ### Options
 

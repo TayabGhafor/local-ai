@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Run local AI models in OpenCode and VS Code | local-ai</title>
+<meta name="description" content="Set up a private AI model on your own computer with one command. local-ai connects LM Studio, Ollama or llama.cpp to OpenCode, VS Code and Cursor.">
+<link rel="canonical" href="https://tayabghafor.github.io/local-ai/">
+<meta name="robots" content="index, follow, max-image-preview:large">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="local-ai">
+<meta property="og:title" content="Run local AI models in OpenCode and VS Code">
+<meta property="og:description" content="Set up a private AI model on your own computer with one command. Works with LM Studio, Ollama and llama.cpp.">
+<meta property="og:url" content="https://tayabghafor.github.io/local-ai/">
+<meta property="og:image" content="https://tayabghafor.github.io/local-ai/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="A laptop at home running a local AI model with the local-ai command">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#2b4bea">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"SoftwareApplication","name":"local-ai","url":"https://tayabghafor.github.io/local-ai/","description":"A command that sets up AI models on your own computer and connects them to OpenCode and code editors.","applicationCategory":"DeveloperApplication","operatingSystem":"Linux, Windows, macOS","softwareRequirements":"Python 3.8 or newer","softwareVersion":"1.6.1","downloadUrl":"https://github.com/TayabGhafor/local-ai","image":"https://tayabghafor.github.io/local-ai/og.png","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}
+</script>
+<style>
+:root{color-scheme:light dark;--bg:#fff;--ink:#14183a;--soft:#50557a;--line:#d5d9ee;--field:#2b4bea;--pale:#e9edff;--hot:#ff7d6b;--link:#2240cf;--term:#14183a}
+@media(prefers-color-scheme:dark){:root{--bg:#11132a;--ink:#eef0ff;--soft:#b2b7da;--line:#343a68;--field:#2540c4;--pale:#1c2047;--link:#a9b8ff;--term:#090b1c}}
+*{box-sizing:border-box;min-width:0}
+html{scroll-behavior:smooth;scroll-padding-top:20px}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,Ubuntu,sans-serif;overflow-x:clip}
+.band{padding:clamp(40px,6vw,84px) max(5vw,16px)}
+.in{max-width:1160px;margin:auto}
+h1,h2,h3{line-height:1.1;letter-spacing:-.02em;margin:0;text-wrap:balance}
+h1{font-size:clamp(34px,5vw,54px);font-weight:750}
+h2{font-size:clamp(27px,3.4vw,38px);font-weight:720;margin-bottom:14px}
+h3{font-size:20px;margin-bottom:6px}
+p{margin:0 0 14px;max-width:66ch}
+a{color:var(--link);text-underline-offset:3px}
+:focus-visible{outline:3px solid var(--hot);outline-offset:3px}
+code,pre{font-family:ui-monospace,"Cascadia Mono",Menlo,"Ubuntu Mono",Consolas,monospace;font-size:.94em}
+pre{margin:12px 0;padding:16px 18px;background:var(--term);color:#eef0ff;border-radius:10px;overflow-x:auto;line-height:1.6}
+.hero{background:var(--field);color:#fff;padding-top:18px;padding-bottom:0;overflow:hidden}
+nav{display:flex;flex-wrap:wrap;gap:2px 22px;align-items:center}
+nav a{color:#fff;text-decoration:none;padding:10px 0;min-height:44px}
+nav a:hover{text-decoration:underline}
+nav b{margin-right:auto;font-size:20px;padding:8px 0}
+.top{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.05fr);gap:36px;align-items:end;padding-top:34px}
+.say{align-self:center;padding-bottom:48px}
+.say p{font-size:19px;margin:20px 0 26px}
+.btn{display:inline-block;padding:13px 22px;border-radius:9px;background:var(--hot);color:#14183a;font-weight:650;text-decoration:none;margin:0 10px 10px 0}
+.btn.two{background:none;color:#fff;box-shadow:inset 0 0 0 2px #fff}
+.hero svg{overflow:visible;display:block;width:100%;height:auto}
+.steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:36px;list-style:none;padding:0;margin:30px 0 0}
+.pale{background:var(--pale)}
+.uses{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:36px 56px;margin-top:30px}
+.uses>div{border-top:2px solid var(--ink);padding-top:16px}
+table{border-collapse:collapse;width:100%;margin-top:18px}
+th,td{text-align:left;padding:12px 16px 12px 0;border-bottom:1px solid var(--line);vertical-align:top}
+td:first-child{width:34%}
+.pale td,.pale th{border-color:color-mix(in srgb,var(--ink) 20%,transparent)}
+details{border-bottom:1px solid var(--line)}
+summary{cursor:pointer;font-weight:650;font-size:18px;padding:16px 0}
+.note{color:var(--soft)}
+.foot{background:var(--field);color:#fff}.foot a{color:#fff}
+.foot h2{max-width:20ch}
+@media(max-width:820px){.top,.steps,.uses{grid-template-columns:minmax(0,1fr)}.say{padding-bottom:0}.steps{gap:26px}}
+@media(max-width:560px){nav a.opt{display:none}td,th{padding-right:10px;font-size:15px}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+</style>
+</head>
+<body>
+<header class="band hero"><div class="in">
+<nav aria-label="Main"><b>local-ai</b><a class="opt" href="#install">Install</a><a class="opt" href="#uses">Uses</a><a class="opt" href="#commands">Commands</a><a class="opt" href="#questions">Questions</a><a href="https://github.com/TayabGhafor/local-ai">GitHub</a></nav>
+<div class="top">
+<div class="say">
+<h1>Run AI models on your own computer, in OpenCode and VS Code</h1>
+<p><strong>local-ai</strong> is a free command that sets up a model you downloaded in LM Studio, Ollama or llama.cpp, picks settings for your computer, and connects it to your coding tools.</p>
+<a class="btn" href="#install">Install local-ai</a><a class="btn two" href="https://github.com/TayabGhafor/local-ai">See the code</a>
+</div>
+<svg viewBox="0 0 600 500" role="img" aria-label="A laptop on a desk inside a house. Its screen shows the local-ai start command and the message that the model is running.">
+<defs><linearGradient id="w" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffb199"/><stop offset="1" stop-color="#ffd9c4"/></linearGradient><linearGradient id="m" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f4f6ff"/><stop offset="1" stop-color="#b9c3ee"/></linearGradient><clipPath id="g"><rect x="392" y="122" width="96" height="92" rx="6"/></clipPath></defs>
+<path d="M-300 500C-200 440 20 340 180 430V500zM430 500V410C560 330 760 420 900 500z" fill="#1f39bd"/>
+<path d="M430 62h44v76l-44-38z" fill="#1c33a8"/>
+<path d="M300 18 566 226H526V500H74V226H34z" fill="#dfe5ff"/>
+<path d="M300 18 566 226H526V500H400V96z" fill="#c9d2fb"/>
+<path d="M300 18 566 226H518L300 56 82 226H34z" fill="#ff7d6b"/><path d="M300 18 566 226H518L300 56z" fill="#e2604f"/>
+<g transform="translate(-140)"><g clip-path="url(#g)"><rect x="392" y="122" width="96" height="92" fill="url(#w)"/><circle cx="462" cy="152" r="15" fill="#fff4e4"/><path d="M392 196c30-26 58-16 96-2v24h-96z" fill="#e98a78"/></g>
+<path d="M440 122v92M392 168h96" stroke="#fff" stroke-width="5"/><rect x="392" y="122" width="96" height="92" rx="6" fill="none" stroke="#fff" stroke-width="7"/></g>
+<path d="M74 446H526V500H74z" fill="#8f4f45"/><path d="M74 446H526v12H74z" fill="#b86c5e"/>
+<ellipse cx="292" cy="449" rx="212" ry="7" fill="#6f3a32" opacity=".6"/>
+<rect x="116" y="212" width="344" height="222" rx="14" fill="#8d99d4"/><rect x="118" y="212" width="340" height="220" rx="13" fill="#23284f"/><rect x="130" y="224" width="316" height="196" rx="5" fill="#0d1024"/><path d="M330 224h116v196H250z" fill="#fff" opacity=".035"/>
+<path d="M88 432H488l-10 14c-2 3-6 4-10 4H108c-4 0-8-1-10-4z" fill="url(#m)"/><path d="M252 432h72c0 6-4 8-8 8h-56c-4 0-8-2-8-8z" fill="#8f9bd0"/>
+<g font-family="ui-monospace,Menlo,Consolas,'Ubuntu Mono',monospace" font-size="19" fill="#eef0ff"><text x="146" y="258"><tspan fill="#ff9c8d">$</tspan> local-ai start</text><text x="146" y="298">Starting</text><text x="146" y="326" fill="#a9b8ff">  Loading my-model...</text><text x="146" y="366"><tspan fill="#8ff0c0">✓</tspan> Ready: my-model</text><text x="146" y="394" fill="#a9b8ff">  is running</text></g>
+<path d="M494 404h28l-4 42h-20z" fill="#fff"/><path d="M510 404h12l-4 42h-10z" fill="#d5dbf7"/><path d="M508 404c-22-10-24-32-18-46 14 8 20 24 18 46zM508 404c0-24 8-40 22-48 6 18-2 38-22 48z" fill="#2c8f6b"/>
+</svg>
+</div></div></header>
+
+<main>
+<section class="band" id="install"><div class="in">
+<h2>Install it in three steps</h2>
+<p>You need Python 3.8 or newer, <a href="https://opencode.ai">OpenCode</a> version 2, and an app that runs models: <a href="https://lmstudio.ai">LM Studio</a> (easiest), <a href="https://ollama.com/download">Ollama</a> or <a href="https://github.com/ggml-org/llama.cpp">llama.cpp</a>.</p>
+<ol class="steps">
+<li><h3>1. Download a model</h3><p>Get a file ending in <code>.gguf</code>, for example from <a href="https://huggingface.co/models?library=gguf">Hugging Face</a>. Later, <code>local-ai recommend</code> suggests which of your models suits each job.</p></li>
+<li><h3>2. Install the command</h3><p><a href="https://github.com/TayabGhafor/local-ai/archive/refs/heads/main.zip">Download local-ai</a>, unzip it, open a terminal in that folder and run:</p><pre tabindex="0"><code># Linux and macOS
+python3 setup-local-ai.py
+
+# Windows
+py setup-local-ai.py</code></pre></li>
+<li><h3>3. Connect everything</h3><p>Then restart OpenCode and choose the model whose name ends in <strong>(local)</strong>.</p><pre tabindex="0"><code>local-ai llm-setup
+local-ai setup open-code
+local-ai health</code></pre></li>
+</ol>
+<p class="note">It lists what it will change and asks before it starts. It doesn't need administrator rights.</p>
+</div></section>
+
+<section class="band pale" id="uses"><div class="in">
+<h2>What you can do with a local model</h2>
+<div class="uses">
+<div><h3>Code with OpenCode</h3><p>Your models appear in OpenCode with recommended settings. If you have no permission settings yet, OpenCode is set to ask before it runs commands, changes files or goes online.</p></div>
+<div><h3>Chat in VS Code, Cursor and Antigravity</h3><p><code>local-ai ide</code> adds the free Continue add-on to your editor and connects it to your model. No account or API key is needed.</p></div>
+<div><h3>Chat in the terminal</h3><p><code>local-ai run</code> opens a chat with your model, with nothing else to set up.</p></div>
+<div><h3>Make pictures</h3><p><code>local-ai image "a red bicycle by a lake"</code> draws a picture on your computer. It took about 11 minutes on a laptop without a graphics card. The picture model's licence allows only non-commercial research and evaluation.</p></div>
+</div></div></section>
+
+<section class="band" id="commands"><div class="in">
+<h2>The commands you'll use most</h2>
+<table><thead><tr><th scope="col">Command</th><th scope="col">What it does</th></tr></thead><tbody>
+<tr><td><code>local-ai</code></td><td>Starts your last model and shows a menu</td></tr>
+<tr><td><code>local-ai start</code></td><td>Starts a model, or lets you choose from a list</td></tr>
+<tr><td><code>local-ai stop</code></td><td>Stops a model</td></tr>
+<tr><td><code>local-ai health</code></td><td>Checks everything and says how to fix problems</td></tr>
+<tr><td><code>local-ai clear-memory</code></td><td>Stops all models and shows how much memory you got back</td></tr>
+<tr><td><code>local-ai update</code></td><td>Gets the newest version and keeps your models and settings</td></tr>
+</tbody></table>
+<p style="margin-top:18px"><a href="https://github.com/TayabGhafor/local-ai#commands">See every command</a></p>
+</div></section>
+
+<section class="band pale" id="tested"><div class="in">
+<h2>Tested on Linux and Windows. Mac testers wanted</h2>
+<table><thead><tr><th scope="col">System</th><th scope="col">Tested so far</th></tr></thead><tbody>
+<tr><td>Linux</td><td>Used for real with LM Studio, Ollama and llama.cpp</td></tr>
+<tr><td>Windows</td><td>The main commands were used for real with llama.cpp. LM Studio, Ollama, pictures and editors were only simulated</td></tr>
+<tr><td>macOS</td><td>Only simulated so far. <a href="https://github.com/TayabGhafor/local-ai/issues">Tell us how it goes on your Mac</a></td></tr>
+</tbody></table>
+</div></section>
+
+<section class="band" id="questions"><div class="in">
+<h2>Common questions</h2>
+<details open><summary>Is it private?</summary><p>The model runs on your computer, and local-ai warns you if other devices on your network can reach it. Downloads and updates go online. So does the optional <code style="white-space:nowrap">--online</code> picture mode, which sends your description and picture through Google Colab.</p></details>
+<details open><summary>Do I need a graphics card?</summary><p>No, but it's much slower without one. The first reply in OpenCode can take 10 minutes or more on a computer without a graphics card. Later replies are usually quicker.</p></details>
+<details open><summary>How big a model can I run?</summary><p>As a guide, local-ai uses about 65% of memory on a Mac, graphics memory minus 2 GB on a separate card, or half of your memory otherwise. It warns you about models that look too big.</p></details>
+<details open><summary>Should I choose LM Studio, Ollama or llama.cpp?</summary><p>LM Studio is the easiest to start with. local-ai can install model files in all three, and start and stop them.</p></details>
+<details open><summary>Is this the same as LocalAI?</summary><p>No. LocalAI (localai.io) is a separate project: a server for running AI models. This local-ai is a small command that sets up the model apps you already have and connects them to your coding tools.</p></details>
+</div></section>
+</main>
+
+<footer class="band foot"><div class="in">
+<h2>Try it with a model you already have</h2>
+<p><a class="btn" href="#install">Install local-ai</a></p>
+<nav aria-label="More"><a href="https://github.com/TayabGhafor/local-ai/blob/main/Local-LLM-Setup-Guide.md">Full setup guide</a><a href="https://github.com/TayabGhafor/local-ai/blob/main/How-To-Use-Your-Local-Model.md">Everyday use guide</a><a href="https://github.com/TayabGhafor/local-ai/issues">Report a problem</a></nav>
+</div></footer>
+</body>
+</html>

@@ -40,8 +40,9 @@ import urllib.request
 import zipfile
 import zlib
 
-VERSION = "1.6.0"
-WHATS_NEW = ["local-ai ide connects your model to VS Code, Cursor, Antigravity and similar code editors",
+VERSION = "1.6.1"
+WHATS_NEW = ["Commands are much quicker on Windows, and moving lines fit older Windows terminals",
+             "local-ai ide connects your model to VS Code, Cursor, Antigravity and similar code editors",
              "Every command that takes a moment now shows a moving loader with the time",
              "local-ai clear-memory shows what it will clear, and how much memory is free before and after",
              "local-ai delete removes a model and all its files for good, after a clear warning",
