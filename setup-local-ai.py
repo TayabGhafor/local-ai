@@ -517,7 +517,19 @@ def get_json(url, body=None, timeout=5):
         return get_json_quietly(url, body, timeout)
 
 
+def nobody_there(address, port):
+    """True if nothing listens on this port of this computer."""
+    try:
+        socket.create_connection((address, port), timeout=0.5).close()
+        return False
+    except OSError:
+        return True
+
+
 def get_json_quietly(url, body, timeout):
+    place = urllib.parse.urlsplit(url)
+    if os.name == "nt" and nobody_there(place.hostname, place.port):     # Windows itself takes 2 seconds to say so
+        return None
     data = json.dumps(body).encode() if body is not None else None
     req = urllib.request.Request(url, data, {"Content-Type": "application/json"})
     try:
@@ -535,8 +547,7 @@ def open_to_network(port):
             address = s.getsockname()[0]
         if address.startswith("127."):
             return False
-        with socket.create_connection((address, port), timeout=2):
-            return True
+        return not nobody_there(address, port)
     except OSError:
         return False
 

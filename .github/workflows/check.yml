@@ -21,12 +21,12 @@ jobs:
           - {os: macos-latest, pattern: "llama-*-bin-macos-arm64.tar.gz"}
           - {os: windows-latest, pattern: "llama-*-bin-win-cpu-x64.zip"}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
       - name: Simulated tests
-        run: python tests/test_local_ai.py
+        run: python tests/test_local_ai.py -v
       - name: Simulated tests for colab image
         run: python tests/test_colab_image.py
       - name: Get llama.cpp and a tiny model
@@ -46,9 +46,9 @@ jobs:
     name: Python 3.8
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.8"
-      - run: python tests/test_local_ai.py
+      - run: python tests/test_local_ai.py -v
       - run: python tests/test_colab_image.py
