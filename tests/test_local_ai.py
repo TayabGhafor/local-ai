@@ -930,6 +930,8 @@ class Loaders(unittest.TestCase):
         self.assertIn("longer than usual, 1,200 tokens", loader.rows(0)[0])
         long = m.Loader("x" * 200, guess=9)
         self.assertTrue(all(len(x) < 80 for x in long.rows(5)))
+        m.can_show = lambda text: False         # an older Windows terminal
+        self.assertTrue(all(len(x) < 80 for x in long.rows(5)))
         m.remember_time("picture:512x512", 100)
         self.assertGreater(m.picture_time(1024, 1024), 400)
 

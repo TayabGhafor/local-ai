@@ -350,7 +350,8 @@ class Loader:
         modern, room = can_show(self.STAR + "\u2588\u2591\u2026"), shutil.get_terminal_size((80, 24)).columns - 1
         star = self.STAR[tick % len(self.STAR)] if modern else "|/-\\"[tick % 4]
         text = self.words[int(spent / 4) % len(self.words)] if self.words else self.text
-        text = text[:max(room - 6, 1)] + ("\u2026" if modern else "...")
+        dots = "\u2026" if modern else "..."
+        text = text[:max(room - 5 - len(dots), 1)] + dots
         times = clock(spent)
         if left is not None:
             late = self.guess and left < -max(self.guess * 0.2, 2)
@@ -520,7 +521,7 @@ def get_json(url, body=None, timeout=5):
 def nobody_there(address, port):
     """True if nothing listens on this port of this computer."""
     try:
-        socket.create_connection((address, port), timeout=0.5).close()
+        socket.create_connection((address, port), timeout=0.2).close()
         return False
     except OSError:
         return True
@@ -3455,7 +3456,7 @@ def model_paths(models, lms):
 
 def kept_in_memory(paths):
     """Linux keeps files it has read in memory, even after the model is stopped. Returns how many bytes."""
-    if SYSTEM != "Linux":
+    if SYSTEM != "Linux" or os.name == "nt":
         return 0
     total = 0
     try:
