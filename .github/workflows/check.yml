@@ -19,7 +19,7 @@ jobs:
         include:
           - {os: ubuntu-latest, pattern: "llama-*-bin-ubuntu-x64.tar.gz"}
           - {os: macos-latest, pattern: "llama-*-bin-macos-arm64.tar.gz"}
-          - {os: macos-15-intel, pattern: "llama-*-bin-macos-x64.tar.gz"}
+          - {os: macos-15-intel, pattern: "llama-*-bin-macos-x64.tar.gz", tag: b13171}    # the last one for Intel Macs
           - {os: windows-latest, pattern: "llama-*-bin-win-cpu-x64.zip"}
     steps:
       - uses: actions/checkout@v5
@@ -36,7 +36,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p apps models
-          tag=$(gh api "repos/ggml-org/llama.cpp/releases?per_page=30" --jq '[.[] | select(any(.assets[]; .name | test("-bin-win-cpu-x64.zip$")) and any(.assets[]; .name | test("-bin-macos-arm64.tar.gz$")))][0].tag_name')
+          tag="${{ matrix.tag }}"
+          [ -n "$tag" ] || tag=$(gh api "repos/ggml-org/llama.cpp/releases?per_page=30" --jq '[.[] | select(any(.assets[]; .name | test("-bin-win-cpu-x64.zip$")) and any(.assets[]; .name | test("-bin-macos-arm64.tar.gz$")))][0].tag_name')
           gh release download "$tag" -R ggml-org/llama.cpp -p "${{ matrix.pattern }}" -D apps
           cd apps && tar -xf llama-*.tar.gz 2>/dev/null || 7z x -y llama-*.zip > /dev/null
           cd .. && curl -fsSL -o "models/Qwen3-0.6B-Q4_K_M.gguf" https://huggingface.co/unsloth/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q4_K_M.gguf
