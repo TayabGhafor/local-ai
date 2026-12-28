@@ -19,6 +19,7 @@ jobs:
         include:
           - {os: ubuntu-latest, pattern: "llama-*-bin-ubuntu-x64.tar.gz"}
           - {os: macos-latest, pattern: "llama-*-bin-macos-arm64.tar.gz"}
+          - {os: macos-15-intel, pattern: "llama-*-bin-macos-x64.tar.gz"}
           - {os: windows-latest, pattern: "llama-*-bin-win-cpu-x64.zip"}
     steps:
       - uses: actions/checkout@v5

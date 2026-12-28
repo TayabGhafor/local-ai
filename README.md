@@ -332,9 +332,10 @@ It never needs administrator rights, and it keeps your original model files.
 | System | Tested so far |
 |---|---|
 | Linux | For real, with LM Studio, Ollama and llama.cpp, including answers through OpenCode. Pictures were made on the processor, and online with a Colab T4 card. Start at login was tested by running its start-up command, not by restarting a computer. `local-ai ide` was tested with VS Code (chat and file changes with a real model), Antigravity (chat with a stand-in model) and Cursor (the add-on installs and starts; its chat hasn't been tested) |
-| macOS, Windows | **Simulated only.** It hasn't run on a real Mac or Windows computer yet, so please report any problems |
+| Windows | On a real Windows machine at GitHub, with llama.cpp and a small model: installing, starting, testing, stopping, clearing memory, the start-at-login command and uninstalling. LM Studio, Ollama, pictures and `local-ai ide` are only simulated |
+| macOS | **Simulated only.** It hasn't run on a real Mac yet, so please report any problems |
 
-This repository also has an automatic GitHub check (`.github/workflows/check.yml`) that runs the script on real Linux, macOS and Windows machines. It hasn't completed a run yet.
+This repository also has an automatic GitHub check (`.github/workflows/check.yml`) that runs the script on real Linux, macOS and Windows machines. Linux and Windows pass.
 
 To run the simulated tests yourself: `python3 tests/test_local_ai.py`
 
