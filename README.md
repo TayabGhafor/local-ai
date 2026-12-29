@@ -343,3 +343,7 @@ To run the simulated tests yourself: `python3 tests/test_local_ai.py`
 
 - [Full setup guide](Local-LLM-Setup-Guide.md)
 - [Everyday use, with prompts to copy](How-To-Use-Your-Local-Model.md)
+
+## Licence
+
+[MIT](LICENSE). You can use, change and share this project's code. The AI models and apps it works with have their own licences.
