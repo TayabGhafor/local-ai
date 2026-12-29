@@ -157,9 +157,9 @@ It uses the models and apps you already have first. If something is missing, it 
 |---|---|---|
 | Qwen3.5 2B | 1.3 GB | 6 GB of memory. Simple questions only |
 | Qwen3.5 4B | 2.7 GB | 8 to 16 GB of memory |
-| Qwen3.5 9B | 5.7 GB | A graphics card with 8 to 16 GB |
-| Gemma 4 26B A4B | 13.6 GB | 32 GB of memory |
-| Qwen3.6 35B A3B | 22.1 GB | 48 GB of memory or more, or a 24 GB graphics card |
+| Qwen3.5 9B | 5.7 GB | 16 GB of memory with an 8 GB or bigger graphics card, or a Mac with 16 GB |
+| Gemma 4 26B A4B | 13.6 GB | 32 GB of memory, or a Mac with 24 GB |
+| Qwen3.6 35B A3B | 22.1 GB | 48 GB of memory, or a Mac with 36 GB |
 
 It keeps 10 GB of your disk free, checks every download for damage, and checks that enough memory is free before it starts. If it's cut off, run it again: it carries on where it stopped. With `--yes`, it takes the recommended model and connects OpenCode, but leaves your code editors alone.
 

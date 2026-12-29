@@ -4033,7 +4033,7 @@ def setup_choices(pc, models, lms, active):
                 points -= 2         # it would run, but too slowly to enjoy
             running_now = any((m["app"], m["id"]) == (x["app"], x["id"]) for x in active)
             m["room"] = running_now or not room or bool(pc["card_limit"]) or m["size"] + GB <= room
-            rated.append(((m["room"], m["part"] is None and m["tools"], points), m))
+            rated.append(((m["part"] is None and m["tools"], m["room"], points), m))
     return [m for _, m in sorted(rated, key=lambda x: x[0], reverse=True)]
 
 
@@ -4064,7 +4064,7 @@ def do_setup_all(pc, models, lms, words):
     m = choices[int(answer or 1) - 1]
     if not m["room"]:
         raise Problem("%s needs about %.0f GB of free memory, and there isn't that much right now." % (m["id"], (m["size"] + GB) / GB),
-                      "Close other apps, then run local-ai setup again.", "Or choose a smaller model.")
+                      "Close other apps, then run local-ai setup again.", "Or run it again and choose a smaller model from the list.")
 
     found, version = opencode_version() if find_opencode() else (False, "")
     old = bool(version) and int(version.split(".")[0]) < 2

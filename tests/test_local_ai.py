@@ -610,6 +610,9 @@ class SetupAll(unittest.TestCase):
         out, problem = w("setup", "--yes")
         self.assertIsNone(problem)
         self.assertEqual((w.got, w.running), ([], ["gemma-4-e4b"]))
+        w = self.world(models=[CODER], free=4 * GB)      # there, but no room now: say so, and don't download another
+        self.assertIn("free memory", w("setup", "--yes")[1])
+        self.assertEqual((w.got, w.loads), ([], []))
         w = self.world(models=[], ram=8)                # LM Studio without models
         self.assertIsNone(w("setup", "--yes")[1])
         self.assertEqual(len(w.got), 1)
