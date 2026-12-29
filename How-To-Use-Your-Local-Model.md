@@ -2,7 +2,7 @@
 
 Your model runs on your own computer. You can use it for chat in LM Studio or Ollama, or for working on code in OpenCode.
 
-To install a model or connect OpenCode, see `Local-LLM-Setup-Guide.md`.
+Nothing installed yet? Run `local-ai setup`, or see `Local-LLM-Setup-Guide.md`.
 
 ---
 
@@ -24,6 +24,7 @@ It starts the model you used last and shows a menu. Wait for **"Ready"**, then o
 | `local-ai run` | Opens a chat, or the picture maker for picture models |
 | `local-ai image` | Makes a picture from your description |
 | `local-ai image --online` | Makes it much faster with a Google graphics card, but not privately |
+| `local-ai setup` | Gets a model that suits your computer and connects everything |
 | `local-ai ide` | Connects the model to VS Code, Cursor or Antigravity |
 | `local-ai stop` | Stops a model; choose one or `all` if several are running |
 | `local-ai clear-memory` | Shows how much memory your models use, stops them all, and gives it back |

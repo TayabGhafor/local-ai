@@ -142,6 +142,7 @@ class World:
         m.HOME, m.DATA_DIR = self.home, os.path.join(self.home, "data")
         m.CONFIG_DIR = os.path.join(self.home, "opencode")
         m.IMAGE_DIR = os.path.join(self.home, "images")
+        m.INSTALL_DIR, m.MODEL_DIR, m.LLAMA_DIR = [os.path.join(self.home, *x) for x in (["app"], ["app", "models"], ["app", "llama.cpp"])]
         m.CONTINUE_DIR, m.PROGRAM_DIRS = os.path.join(self.home, ".continue"), ()
         self.settings_file = os.path.join(m.CONFIG_DIR, name)
         m.LMS_PORT, m.OLLAMA_PORT, m.LLAMA_PORT, other_port = [free_port() for _ in range(4)]
@@ -469,7 +470,7 @@ class StartAndStop(unittest.TestCase):
         w.m.script_path = lambda: SCRIPT
         self.assertIn("Ready", w()[0])
         self.assertIn("Running: tiny-1b", w()[0])
-        self.assertIn("Model apps", w(answers=["16"])[0])
+        self.assertIn("Model apps", w(answers=["17"])[0])
 
     def test_opencode_untouched_until_set_up(self):
         w = World(self)
@@ -524,6 +525,148 @@ class Install(unittest.TestCase):
         self.assertIn("lmstudio.ai", w.tips)
         w = World(self, models=None, apps=["llama-server"])
         self.assertIn("isn't installed", w("llm-setup", gguf(os.path.join(w.home, "a.gguf")), "--runner", "ollama")[1])
+
+
+class SetupAll(unittest.TestCase):
+    """local-ai setup: everything in one go, with pretend downloads."""
+
+    def world(self, works=("",), **more):
+        w = World(self, **dict({"models": None}, **more))
+        w.got, real_run = [], w.m.run
+
+        def download(part, path):
+            w.got.append(part[0])
+            if part[0].endswith(".gguf"):
+                gguf(path)
+            else:
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                open(path, "w").close()
+
+        def unpack(archive, folder):
+            program = os.path.join(folder, "llama", "llama-server" + (".exe" if w.system == "Windows" else ""))
+            os.makedirs(os.path.dirname(program))
+            open(program, "w").close()
+
+        def run(cmd, timeout=60):
+            if "llama-server" in cmd[0]:
+                kind = "vulkan" if "vulkan" in w.got[-1] else ""
+                if "--list-devices" in cmd:
+                    return True, "", "Vulkan0: card" if "vulkan" in works else "none"
+                return kind in works or "" in works, "", "GLIBC is too old"
+            return real_run(cmd, timeout)
+
+        def server(m, pc, context):
+            w.llama = getattr(w, "llama", None) or w.serve(w.m.LLAMA_PORT)
+            w.started = (m["id"], context)
+            w.m.llama_loaded = lambda: {"id": m["id"], "pid": 1, "context": context}
+            return True, ""
+        w.m.download, w.m.unpack, w.m.run, w.m.start_llama_server = download, unpack, run, server
+        w.m.need_disk = lambda folder, size: w.sizes.append(size)
+        w.sizes = []
+        return w
+
+    def test_nothing_installed(self):
+        for system, machine, end in (("Linux", "x86_64", "ubuntu-x64.tar.gz"), ("Linux", "aarch64", "ubuntu-arm64.tar.gz"),
+                                     ("Windows", "AMD64", "win-cpu-x64.zip"), ("Darwin", "arm64", "macos-arm64.tar.gz"),
+                                     ("Darwin", "x86_64", "b13171-bin-macos-x64.tar.gz")):
+            w = self.world(system=system, machine=machine, ram=8)
+            out, problem = w("setup", "--yes")
+            self.assertIsNone(problem, out)
+            self.assertTrue(w.got[0].endswith(end), w.got)
+            self.assertTrue(w.got[1].startswith("Qwen3.5-"), w.got)
+            self.assertEqual(w.started[0] + ".gguf", w.got[1])
+            self.assertIn("Everything is set up", out)
+            self.assertIn(w.started[0], w.settings["providers"]["llamacpp"]["models"])
+            self.assertEqual(w.settings["permissions"][0]["effect"], "ask")
+            self.assertGreater(w.sizes[0], 1.2 * GB)
+        w.m.llama_loaded = lambda: None
+        w.got.clear()
+        self.assertIsNone(w("setup", "--yes")[1])       # a second time, everything is here already
+        self.assertEqual(w.got, [])
+
+    def test_model_suits_the_computer(self):
+        for ram, vram, model in ((6, 0, "Qwen3.5-2B"), (8, 0, "Qwen3.5-4B"), (16, 0, "Qwen3.5-4B"), (32, 0, "gemma-4-26B-A4B"), (64, 0, "Qwen3.6-35B-A3B"), (16, 12, "Qwen3.5-9B")):
+            w = self.world(ram=ram, vram=vram)
+            w("setup", "--yes")
+            self.assertTrue(w.got[-1].startswith(model), (ram, vram, w.got))
+        self.assertIn("small enough", self.world(ram=2)("setup", "--yes")[1])
+        w = self.world(ram=32, free=8 * GB)             # other apps use the memory now
+        out, _ = w("setup", "--yes")
+        self.assertTrue(w.got[-1].startswith("Qwen3.5-"), w.got)
+        self.assertIn("Close other apps first", out)
+
+    def test_card(self):
+        for works, kept in ((("", "vulkan"), "vulkan"), (("",), "ubuntu-x64")):
+            w = self.world(works=works, vram=12)
+            self.assertIsNone(w("setup", "--yes")[1])
+            self.assertIn(kept, [x for x in w.got if "llama" in x][-1])
+        w = self.world(works=())
+        self.assertIn("doesn't run on this computer", w("setup", "--yes")[1])
+        self.assertEqual(os.listdir(w.m.LLAMA_DIR), [])
+        self.assertIsNone(w.m.llama_program())
+
+    def test_uses_what_is_there(self):
+        w = self.world(models=[TINY, GEMMA])
+        out, problem = w("setup", "--yes")
+        self.assertIsNone(problem)
+        self.assertEqual((w.got, w.running), ([], ["gemma-4-e4b"]))
+        w = self.world(models=[], ram=8)                # LM Studio without models
+        self.assertIsNone(w("setup", "--yes")[1])
+        self.assertEqual(len(w.got), 1)
+        self.assertEqual(w.running[0] + ".gguf", w.got[0])
+        self.assertFalse(os.path.exists(os.path.join(w.m.MODEL_DIR, w.got[0])))      # LM Studio has it now
+
+    def test_questions(self):
+        w = self.world(ram=16)
+        for answers in (["q"], ["1", "y", "n"]):
+            self.assertIn("Nothing was changed", w("setup", answers=answers)[0])
+        self.assertIn("numbers", w("setup", answers=["99"])[1])
+        self.assertIn("OK first", w("setup")[1])
+        self.assertEqual((w.got, os.path.exists(w.settings_file)), ([], False))
+        out, problem = w("setup", answers=["2", "n", "y"])          # another model, without OpenCode
+        self.assertIsNone(problem)
+        self.assertNotIn("Settings:", out)
+        self.assertIn("one go", w("help", "setup")[0])
+        self.assertIn("OpenCode", w("help", "setup", "open-code")[0])
+
+    def test_old_or_no_opencode(self):
+        w = self.world(ram=8, version="1.2.3")
+        self.assertIn("Update it", w("setup", "--yes")[0])
+        w = self.world(ram=8, version="")
+        w.m.find_opencode = lambda: None
+        out, problem = w("setup", "--yes")
+        self.assertIsNone(problem)
+        self.assertIn("install OpenCode", out)
+
+    def test_editors(self):
+        w = self.world(ram=8, apps=["code"])
+        w.m.find_editors = lambda: [{"key": "code", "name": "VS Code", "connected": False}]
+        seen = []
+        w.m.do_ide = lambda pc, models, lms, words, chosen=None: seen.append(chosen[0]["name"])
+        w("setup", "--yes")
+        self.assertEqual(seen, [])                      # never without being chosen
+        w("setup", answers=["", "", "1", ""])
+        self.assertEqual(seen, ["VS Code"])
+
+    def test_fingerprints_and_addresses(self):
+        m = World(self).m
+        for name, address, size, fingerprint in [x["part"] for x in m.CATALOG]:
+            self.assertRegex(address, r"^https://huggingface\.co/unsloth/[\w.-]+/resolve/[0-9a-f]{40}/$")
+            self.assertRegex(fingerprint, r"^[0-9a-f]{64}$")
+        self.assertEqual(len({x[2] for x in m.LLAMAS.values()}), len(m.LLAMAS))
+
+    def test_unpack(self):
+        import tarfile
+        w = World(self)
+        folder = os.path.join(w.home, "x")
+        os.makedirs(os.path.join(folder, "llama"))
+        with open(os.path.join(folder, "llama", "llama-server"), "w") as f:
+            f.write("hi")
+        os.chmod(f.name, 0o755)
+        with tarfile.open(folder + ".tar.gz", "w:gz") as t:
+            t.add(folder, ".")
+        w.m.unpack(folder + ".tar.gz", os.path.join(w.m.LLAMA_DIR, "b1"))
+        self.assertEqual(os.access(w.m.llama_program(), os.X_OK) if os.name != "nt" else True, True)
 
 
 class Messages(unittest.TestCase):

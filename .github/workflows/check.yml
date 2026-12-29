@@ -30,6 +30,15 @@ jobs:
         run: python tests/test_local_ai.py -v
       - name: Simulated tests for colab image
         run: python tests/test_colab_image.py
+      - name: Set everything up with one command, for real (downloads 1.3 GB)
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/home"
+          export HOME="$RUNNER_TEMP/home" USERPROFILE="$RUNNER_TEMP/home" LOCALAPPDATA="$RUNNER_TEMP/home"
+          python tests/small_setup.py setup --yes | tee "$RUNNER_TEMP/setup.log"
+          grep -q "Everything is set up" "$RUNNER_TEMP/setup.log"
+          python tests/small_setup.py status
+          python tests/small_setup.py stop all
       - name: Get llama.cpp and a tiny model
         shell: bash
         env:

@@ -2,7 +2,7 @@
 
 **Set up AI models on your own computer and use them in [OpenCode](https://opencode.ai) and your code editor, with one simple command.**
 
-You download a model file. `local-ai` installs it in LM Studio, Ollama or llama.cpp, picks settings that suit your computer, starts it, and connects it to OpenCode. You can also chat and [make pictures](#make-pictures) in the Terminal.
+`local-ai setup` downloads a model that suits your computer, starts it, and connects it to OpenCode and your code editor. You can also use your own model files with LM Studio, Ollama or llama.cpp. You can also chat and [make pictures](#make-pictures) in the Terminal.
 
 - **Private:** models run on your computer unless you add `--online` to make pictures faster, and `local-ai` warns you if other devices can reach them.
 - **Simple:** choose from lists, or type one command.
@@ -13,15 +13,9 @@ You download a model file. `local-ai` installs it in LM Studio, Ollama or llama.
 
 ## Quick start
 
-**1. Install these first**
+**1. Install the command (first time only)**
 
-- An app that runs models: [LM Studio](https://lmstudio.ai) (easiest), [Ollama](https://ollama.com/download) or [llama.cpp](https://github.com/ggml-org/llama.cpp). Open it once.
-- [OpenCode](https://opencode.ai) version 2.
-- A model file ending in `.gguf`, for example from [Hugging Face](https://huggingface.co/models?library=gguf).
-
-**2. Install the command (first time only)**
-
-[Download local-ai](https://github.com/TayabGhafor/local-ai/archive/refs/heads/main.zip), unzip it, open a Terminal in its folder, and run:
+You need Python 3.8 or newer. [Download local-ai](https://github.com/TayabGhafor/local-ai/archive/refs/heads/main.zip), unzip it, open a Terminal in its folder, and run:
 
 ```bash
 python3 setup-local-ai.py     # Linux, macOS
@@ -30,15 +24,23 @@ py setup-local-ai.py          # Windows
 
 The first time, it lists what it will change and asks you to type `yes`. It doesn't need administrator (root) rights, so don't use `sudo`. In a script, add `--yes` to accept.
 
-**3. Set everything up**
+**2. Set everything up**
 
 ```bash
-local-ai llm-setup            # install your model file and start it
+local-ai setup
+```
+
+It suggests a free model that suits your computer, shows the sizes, and asks before it downloads anything. Then it starts and tests the model, and connects [OpenCode](https://opencode.ai) (version 2) and the code editors you choose. See [what it downloads](#what-local-ai-setup-downloads).
+
+**Already have a model file?** Use these instead. You need [LM Studio](https://lmstudio.ai), [Ollama](https://ollama.com/download) or [llama.cpp](https://github.com/ggml-org/llama.cpp) for this.
+
+```bash
+local-ai llm-setup            # install your .gguf file and start it
 local-ai setup open-code      # connect it to OpenCode
 local-ai health               # check that everything works
 ```
 
-Restart OpenCode and choose the model whose name ends in **(local)**.
+In OpenCode, choose the model whose name ends in **(local)**. Restart OpenCode if you don't see it.
 
 **From then on, just type `local-ai`.** It starts the model you used last and shows a menu.
 
@@ -61,6 +63,7 @@ Restart OpenCode and choose the model whose name ends in **(local)**.
 
 | Command | What it does |
 |---|---|
+| `local-ai setup` | Does everything in one go: gets a model that suits your computer, then connects OpenCode and your code editors |
 | `local-ai llm-setup` | Installs a model file: choose one it finds, or paste its path |
 | `local-ai setup open-code` | Connects your models to OpenCode with recommended settings |
 | `local-ai ide` | Connects your model to VS Code, Cursor, Antigravity and [other code editors](#use-it-in-your-code-editor) |
@@ -128,20 +131,37 @@ While a command works, a moving line shows what it's doing, the time so far and,
 
 ### Updates
 
-`local-ai update` downloads the newest version from GitHub, checks that it runs on your computer, and only then replaces the old one. Your models and settings are kept. Only `local-ai update`, the picture model's download and `--online` go online, and it never checks for updates by itself.
+`local-ai update` downloads the newest version from GitHub, checks that it runs on your computer, and only then replaces the old one. Your models and settings are kept. Only `local-ai update`, `local-ai setup`, `local-ai setup images`, `local-ai ide` and `--online` go online, and it never checks for updates by itself.
 
 ### Options
 
 | Option | What it does |
 |---|---|
 | `--alongside` | With `start` or `llm-setup`: keeps other models running, if they fit in memory |
-| `--runner APP` | With `llm-setup`: `lmstudio`, `ollama` or `llamacpp` |
+| `--runner APP` | With `setup` or `llm-setup`: `lmstudio`, `ollama` or `llamacpp` |
 | `--no-start` | With `setup open-code`: doesn't start a model |
 | `--include-big` | Allows a model that looks too big (it can freeze your computer) |
 | `--port N` | Also looks for a model app on this port |
 | `--background` | With `image`: makes the picture in the background |
 | `--online` | With `image`: uses a Google graphics card (faster, not private) |
 | `--yes` | Asks no questions and uses the recommended choices |
+
+## What `local-ai setup` downloads
+
+It uses the models and apps you already have first. If something is missing, it gets:
+
+- **llama.cpp** (about 13 to 33 MB), the free program that runs models, but only if you have no LM Studio, Ollama or llama.cpp.
+- **One model**, from [Unsloth's pages on Hugging Face](https://huggingface.co/unsloth). You choose from those that fit, and all of them have the Apache 2.0 licence:
+
+| Model | Download | Usually suggested for |
+|---|---|---|
+| Qwen3.5 2B | 1.3 GB | 6 GB of memory. Simple questions only |
+| Qwen3.5 4B | 2.7 GB | 8 to 16 GB of memory |
+| Qwen3.5 9B | 5.7 GB | A graphics card with 8 to 16 GB |
+| Gemma 4 26B A4B | 13.6 GB | 32 GB of memory |
+| Qwen3.6 35B A3B | 22.1 GB | 48 GB of memory or more, or a 24 GB graphics card |
+
+It keeps 10 GB of your disk free, checks every download for damage, and checks that enough memory is free before it starts. If it's cut off, run it again: it carries on where it stopped. With `--yes`, it takes the recommended model and connects OpenCode, but leaves your code editors alone.
 
 ## Make pictures
 
@@ -304,6 +324,7 @@ For apps in the last row, start the model in the app. `local-ai` then connects i
 | The command | `~/.local/bin/local-ai` and `~/.local/share/local-ai`, or `%LOCALAPPDATA%\local-ai` on Windows |
 | Your PATH | One marked line in your shell's start-up file, or your user PATH on Windows; only if needed |
 | Its own notes | `~/.config/local-ai` |
+| Models and llama.cpp from `local-ai setup` | `~/.local/share/local-ai/models` and `llama.cpp` next to it, or in `%LOCALAPPDATA%\local-ai` on Windows. Models go into LM Studio or Ollama instead if you have them |
 | The picture model | `~/.local/share/local-ai/images`, or `%LOCALAPPDATA%\local-ai\images` on Windows. Only if you set it up |
 | Google's Colab tool | `~/.local/share/local-ai/colab`. Only if you set up `--online` |
 | Your pictures | `Pictures/local-ai`, or the current folder when used from OpenCode or a script |

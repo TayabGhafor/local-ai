@@ -31,6 +31,7 @@ import socket
 import struct
 import subprocess
 import sys
+import tarfile
 import tempfile
 import threading
 import time
@@ -40,8 +41,9 @@ import urllib.request
 import zipfile
 import zlib
 
-VERSION = "1.6.1"
-WHATS_NEW = ["Commands are much quicker on Windows, and moving lines fit older Windows terminals",
+VERSION = "1.7.0"
+WHATS_NEW = ["local-ai setup does everything in one go: it gets llama.cpp and a model that suits your computer, then connects them",
+             "Commands are much quicker on Windows, and moving lines fit older Windows terminals",
              "local-ai ide connects your model to VS Code, Cursor, Antigravity and similar code editors",
              "Every command that takes a moment now shows a moving loader with the time",
              "local-ai clear-memory shows what it will clear, and how much memory is free before and after",
@@ -69,6 +71,8 @@ CONFIG_DIR = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME
 DATA_DIR = os.path.join(HOME, ".config", "local-ai")
 INSTALL_DIR = (os.path.join(os.environ.get("LOCALAPPDATA") or HOME, "local-ai") if SYSTEM == "Windows"
                else os.path.join(HOME, ".local", "share", "local-ai"))
+MODEL_DIR = os.path.join(INSTALL_DIR, "models")         # models that local-ai setup downloaded
+LLAMA_DIR = os.path.join(INSTALL_DIR, "llama.cpp")      # and the program that runs them
 BIN_DIR = INSTALL_DIR if SYSTEM == "Windows" else os.path.join(HOME, ".local", "bin")
 ME = "local-ai"
 
@@ -89,6 +93,9 @@ FAMILIES = [
     (r"glm-?4\.7", {"temperature": 1.0}),
     (r"llama-?3\.1", {"temperature": 0.6, "top_p": 0.9}),
 ]
+
+# Their makers leave thinking off, but llama.cpp switches it on. The small ones can then think in circles for minutes.
+NO_THINKING = re.compile(r"qwen-?3\.5-(0\.8|2|4|9)b|gemma-?4", re.I)
 
 # Jobs a model can be chosen for: name -> (description, words that suggest it).
 JOBS = {
@@ -137,6 +144,11 @@ COMMANDS = {
                      "Shows how much memory each model uses, unloads them all from LM Studio, Ollama and llama.cpp, and stops\n"
                      "the model servers it can. Then it shows how much memory is free, before and after.\n"
                      "Your downloaded model files are kept."),
+    "setup-all": ("Set up", "setup", "Set up everything in one go: a model, OpenCode and your code editors",
+                  "Suggests a free model that suits this computer, downloads it, starts it and tests it. If you have no app\n"
+                  "that runs models, it also gets llama.cpp, a small free program. Then it connects OpenCode and the code\n"
+                  "editors you choose. It uses what you already have, shows the sizes and asks before it downloads.\n"
+                  "If it's cut off, run it again: it carries on where it stopped."),
     "llm-setup": ("Set up", "llm-setup [FILE]", "Install a model file you downloaded (.gguf)",
                   "  local-ai llm-setup                          choose from the files it finds, or paste a path\n"
                   '  local-ai llm-setup "/path/to/model.gguf"    use this exact file\n'
@@ -191,7 +203,7 @@ COMMANDS = {
     "menu": ("Help", "menu", "Choose what to do from a numbered list", "Good if you don't want to remember commands."),
     "update": ("Help", "update", "Update local-ai to the newest version",
                "Downloads the newest version from GitHub, checks it, and installs it. Your models and settings are kept.\n"
-               "Only this, 'local-ai setup images' and --online go online. It never checks for updates by itself."),
+               "Only this, 'local-ai setup', 'local-ai setup images', 'local-ai ide' and --online go online. It never checks for updates by itself."),
     "guide": ("Help", "guide", "Show the full guide", "For help with one command: local-ai help COMMAND"),
     "install": ("Help", "install", "Install or update the local-ai command", "Runs by itself the first time."),
     "uninstall": ("Help", "uninstall", "Remove the local-ai command",
@@ -209,6 +221,7 @@ OPTIONS = {
 }
 # Other ways to type a command. The longest match wins.
 PHRASES = {
+    "setup": "setup-all", "setup all": "setup-all", "setup everything": "setup-all", "quick setup": "setup-all",
     "setup open-code": "setup", "open-code setup": "setup", "enable background": "enable-background",
     "disable background": "disable-background", "background enable": "enable-background",
     "background disable": "disable-background", "clear memory": "clear-memory", "llm setup": "llm-setup",
@@ -477,6 +490,7 @@ TIP_START = ("local-ai start", "Start a model")
 TIP_STOP = ("local-ai stop", "Stop the running model")
 TIP_LIST = ("local-ai list", "See your models and their numbers")
 TIP_SETUP = ("local-ai setup open-code", "Connect your models to OpenCode")
+TIP_ALL = ("local-ai setup", "Set up a model and everything else in one go")
 TIP_INSTALL = ("local-ai llm-setup", "Install a model file you downloaded")
 TIP_HEALTH = ("local-ai health", "Find out what's wrong")
 TIP_GUIDE = ("local-ai guide", "See every command")
@@ -1372,17 +1386,26 @@ def load(m, lms, pc, context):
                   ("local-ai recommend", "See which model suits this computer"))
 
 
+def llama_program():
+    """llama.cpp's server: the person's own one, or the newest that local-ai setup downloaded."""
+    name = "llama-server.exe" if SYSTEM == "Windows" else "llama-server"
+    found = glob.glob(os.path.join(glob.escape(LLAMA_DIR), "b*", "**", name), recursive=True)
+    return shutil.which("llama-server") or max(found, key=os.path.getmtime, default=None)
+
+
 def start_llama_server(m, pc, context):
-    program = shutil.which("llama-server")
+    program = llama_program()
     if not program:
-        raise Problem("llama.cpp's llama-server program wasn't found. See https://github.com/ggml-org/llama.cpp")
+        raise Problem("llama.cpp's llama-server program wasn't found.", TIP_ALL)
     path = (read_state().get("files") or {}).get(m["id"], {}).get("path", "")
     if not os.path.isfile(path):
         raise Problem("the model file is missing: %s" % path, "Put the file back, or install it again.", TIP_INSTALL)
     if get_json(server_url(LLAMA_PORT) + "/v1/models", timeout=2) is not None:
         raise Problem("another program is already using port %d." % LLAMA_PORT, "Close that program, then try again.")
+    quiet = NO_THINKING.search(m["id"]) and "--reasoning " in run([program, "--help"], 30)[2]    # older versions don't have it
     pid = spawn([program, "-m", path, "--alias", m["id"], "--host", "127.0.0.1", "--port", str(LLAMA_PORT),
-                 "-c", str(context), "-ngl", "999" if on_card(m, pc) else "0", "--parallel", "1", "--jinja"], "llama.log")
+                 "-c", str(context), "-ngl", "999" if on_card(m, pc) else "0", "--parallel", "1", "--jinja"]
+                + (["--reasoning", "off"] if quiet else []), "llama.log")
 
     def ended():
         try:
@@ -1649,7 +1672,7 @@ def find_files(pc, known):
 
 def installed_apps(lms):
     return [a for a, there in (("lmstudio", lms), ("ollama", shutil.which("ollama") or
-            get_json(server_url(OLLAMA_PORT) + "/api/tags")), ("llamacpp", shutil.which("llama-server"))) if there]
+            get_json(server_url(OLLAMA_PORT) + "/api/tags")), ("llamacpp", llama_program())) if there]
 
 
 def need_disk(folder, size):
@@ -1824,7 +1847,8 @@ def get_permission():
                  "Start and stop your model apps (LM Studio, Ollama, llama.cpp) and install models in them",
                  "Change OpenCode's settings, with a backup first",
                  "Add the Continue add-on to a code editor, but only if you choose that editor",
-                 "Download the picture model or start at login, but only if you ask for it"):
+                 "Download models, or the llama.cpp program that runs them, but only after you say yes",
+                 "Start at login, but only if you ask for it"):
         print("  %s %s" % (mark("ok"), text))
     print("\nIt will not:\n")
     for text in ("Ask for your administrator (root) password, or change your operating system",
@@ -1897,6 +1921,9 @@ def uninstall():
     print("  Your models, apps and OpenCode settings are still there.")
     if read_state().get("editors"):
         print("  Your code editors still have the Continue add-on. You can remove it on their Extensions page.")
+    if os.path.isdir(MODEL_DIR) or os.path.isdir(LLAMA_DIR):
+        print("  So are the models and the llama.cpp program that local-ai downloaded. If you don't want them, delete\n"
+              "  these folders: %s and %s" % (MODEL_DIR, LLAMA_DIR))
     if os.path.isdir(IMAGE_DIR):
         print("  The picture model is still there too. If you don't want it, delete this folder: " + IMAGE_DIR)
     if SYSTEM == "Windows":      # a .cmd file can't delete itself while it's running
@@ -2196,7 +2223,7 @@ def download(part, path):
         os.remove(partial)
         have = 0
     with Loader("Downloading %s (%s)" % (PART_NAMES.get(name, "the picture program"), "%.1f GB" % (size / GB) if size > GB / 10
-                                         else "%d MB" % (size / 1e6))) as loader:
+                                         else "%.0f MB" % (size / 1e6))) as loader:
         begin, first = time.time(), have
         try:
             if have < size:
@@ -3731,7 +3758,7 @@ def do_delete(pc, models, lms, words):
             print("    " + short(path))
         if len(group) > 3:
             print("    and %d smaller files" % (len(group) - 3))
-        if m["app"] == "llamacpp":
+        if m["app"] == "llamacpp" and not any(p.startswith(MODEL_DIR + os.sep) for p in group):
             print("    " + paint("This is the file you downloaded yourself", "yellow"))
     for name in ollama:
         print("  %s  (Ollama, up to %.1f GB)" % (paint(name, "bold"), next(m["size"] for m in models if m["app"] == "ollama" and m["id"] == name) / GB))
@@ -3812,7 +3839,7 @@ def do_delete(pc, models, lms, words):
         print("  The start at login is off too, because there are no models left.")
     elif background_on() and not read_state().get("last"):
         note("Start another model once, so local-ai knows which one to start at login.")
-    steps("Next steps", [TIP_LIST, TIP_START] if left else [TIP_INSTALL])
+    steps("Next steps", [TIP_LIST, TIP_START] if left else [TIP_ALL, TIP_INSTALL])
 
 
 def do_llm_setup(pc, models, lms, words):
@@ -3820,8 +3847,8 @@ def do_llm_setup(pc, models, lms, words):
     if "--runner" in OPTS and OPTS["--runner"] not in MANAGED:
         raise Problem("--runner must be one of: " + ", ".join(MANAGED))
     if not apps:
-        raise Problem("you need an app that runs models first.",
-                      "Install one of these, open it once, then try again:",
+        raise Problem("you need an app that runs models first.", TIP_ALL,
+                      "Or install one of these, open it once, then try again:",
                       ("LM Studio", "https://lmstudio.ai (easiest)"), ("Ollama", "https://ollama.com/download"),
                       ("llama.cpp", "https://github.com/ggml-org/llama.cpp"))
     heading("Step 1 of 4: Find the model file")
@@ -3891,6 +3918,235 @@ def do_llm_setup(pc, models, lms, words):
     steps("Next steps", [TIP_TEST] + ([] if in_opencode(m) else [TIP_SETUP]) + [("local-ai health", "Check everything")])
 
 
+def connect_opencode(chosen, models, lms, pc):
+    def edit(settings):
+        add_models(settings, models, lms, pc, "--include-big" in OPTS)
+        add_safety(settings, chosen)
+    change_opencode(edit)
+
+
+# --- everything in one go ---
+
+# Free models that suit different computers: its maker's licence, then file, address, size and fingerprint.
+# The addresses point at one exact version, so the fingerprints stay right.
+def free_model(repo, version, name, size, fingerprint, about):
+    return {"part": (name, FACE + "unsloth/%s/resolve/%s/" % (repo, version), size, fingerprint), "about": about}
+
+
+CATALOG = [
+    free_model("Qwen3.5-2B-GGUF", "f6d5376be1edb4d416d56da11e5397a961aca8ae", "Qwen3.5-2B-Q4_K_M.gguf", 1280835840,
+               "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223", "small and quick, for simple questions"),
+    free_model("Qwen3.5-4B-GGUF", "e87f176479d0855a907a41277aca2f8ee7a09523", "Qwen3.5-4B-Q4_K_M.gguf", 2740937888,
+               "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4", "light, for everyday questions"),
+    free_model("Qwen3.5-9B-GGUF", "3885219b6810b007914f3a7950a8d1b469d598a5", "Qwen3.5-9B-Q4_K_M.gguf", 5680522464,
+               "03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8", "smarter, best with a graphics card"),
+    free_model("gemma-4-26B-A4B-it-GGUF", "c099eb48e663fd284577b04978a94ffccb261841", "gemma-4-26B-A4B-it-UD-IQ4_NL.gguf", 13613037280,
+               "eeb867f279ea5a3d52a0dc15fe8ada677b3328a328530957f3f9a5da93cb10b8", "much smarter, and quick for its size"),
+    free_model("Qwen3.6-35B-A3B-GGUF", "a483e9e6cbd595906af30beda3187c2663a1118c", "Qwen3.6-35B-A3B-UD-Q4_K_M.gguf", 22134528992,
+               "ac0e2c1189e055faa36eff361580e79c5bd6f8e76bffb4ce547f167d53e31a61", "the strongest here, and quick for its size"),
+]
+# The program that runs them: llama.cpp. Newer versions aren't made for Intel Macs.
+LLAMA_TAG, INTEL_MAC_TAG = "b13800", "b13171"
+LLAMA_URL = "https://github.com/ggml-org/llama.cpp/releases/download/"
+LLAMAS = {      # (system, chip, with a graphics card): (end of the file name, size, fingerprint)
+    ("Linux", "x64", False): ("ubuntu-x64.tar.gz", 24876252, "7c3d012802bdb004a4b0a07fdd750e6aff465504d827337c91697bec0888aa08"),
+    ("Linux", "x64", True): ("ubuntu-vulkan-x64.tar.gz", 33063504, "2833d67e7b3ab068c9188d0713b8882784367c6ac7e8c2a515598755a0abdc35"),
+    ("Linux", "arm64", False): ("ubuntu-arm64.tar.gz", 20308371, "168fa8aded1d099a6d1e08b406ac4703f6034bd9fa648b1f4ad37aa05a794517"),
+    ("Linux", "arm64", True): ("ubuntu-vulkan-arm64.tar.gz", 28483701, "8e3a8549c684a10cf918b8110be2c1207d5e51dac722e38b2ac3d5f0845cfb76"),
+    ("macOS", "arm64", False): ("macos-arm64.tar.gz", 17971367, "e161a1fbccdbb485384f97a6fde84aeff79f9de22802e675d36a60fc8f32c971"),
+    ("macOS", "x64", False): ("macos-x64.tar.gz", 12864698, "bae9cd399cb4d676a85c736edbc7c0ef4e186a5be615efd0b8d17bdaaff04b86"),
+    ("Windows", "x64", False): ("win-cpu-x64.zip", 27821078, "a019e2390e76e5dcc7a09d851feff3f2cd707192878ac02ccdea655294060822"),
+    ("Windows", "x64", True): ("win-vulkan-x64.zip", 31226267, "cecb2f90529c985f5b77e02c87a3a676648b4389340748d8db9008f9fba46b12"),
+    ("Windows", "arm64", False): ("win-cpu-arm64.zip", 15643131, "e1ab6a6648af4219a5c99e195604529c12a17d02bcf97adb137cae4d38a894f6"),
+    ("Windows", "arm64", True): ("win-vulkan-arm64.zip", 20415131, "2fbb632f1bb571ebfe77a45572966bac8cd24ebbc5f4f8ec09ac423e699967a0"),
+}
+
+
+def llama_downloads(pc):
+    """The llama.cpp downloads that suit this computer, best first."""
+    chip = {"x86_64": "x64", "amd64": "x64", "arm64": "arm64", "aarch64": "arm64"}.get(platform.machine().lower())
+    chip = "arm64" if pc["apple"] else chip
+    found = []
+    for card in ([True, False] if pc["card_limit"] else [False]):
+        if (SYSTEM, chip, card) in LLAMAS:
+            end, size, fingerprint = LLAMAS[SYSTEM, chip, card]
+            tag = INTEL_MAC_TAG if (SYSTEM, chip) == ("macOS", "x64") else LLAMA_TAG
+            found.append((card, tag, ("llama-%s-bin-%s" % (tag, end), LLAMA_URL + tag + "/", size, fingerprint)))
+    return found
+
+
+def unpack(archive, folder):
+    if archive.endswith(".zip"):
+        with zipfile.ZipFile(archive) as z:
+            z.extractall(folder)
+        return
+    with tarfile.open(archive) as t:        # the fingerprint was checked, so these are the makers' own files
+        t.extractall(folder, **({"filter": "data"} if hasattr(tarfile, "data_filter") else {}))
+
+
+def install_llama(pc):
+    """Download llama.cpp, and keep it only if it runs here."""
+    details = "there's no download for this kind of computer (%s, %s)" % (SYSTEM, platform.machine())
+    for card, tag, part in llama_downloads(pc):
+        archive, trial = os.path.join(LLAMA_DIR, part[0]), os.path.join(LLAMA_DIR, "trial")
+        PART_NAMES[part[0]] = "llama.cpp"
+        download(part, archive)
+        shutil.rmtree(trial, ignore_errors=True)
+        try:
+            unpack(archive, trial)
+            os.remove(archive)
+            program = glob.glob(os.path.join(glob.escape(trial), "**", "llama-server*"), recursive=True)
+            works, _, details = run([program[0], "--version"], 60) if program else (False, "", "the program is missing")
+            if works and card:      # does it really see the graphics card?
+                works = "vulkan" in run([program[0], "--list-devices"], 60)[2].lower()
+                details = "it doesn't see the graphics card"
+            if works:
+                shutil.rmtree(os.path.join(LLAMA_DIR, tag), ignore_errors=True)
+                os.replace(trial, os.path.join(LLAMA_DIR, tag))
+                print("  %s llama.cpp is ready" % mark("ok"))
+                return
+        finally:
+            shutil.rmtree(trial, ignore_errors=True)
+    raise Problem("llama.cpp doesn't run on this computer.\n  Details: " + details[-300:],
+                  "Install LM Studio from https://lmstudio.ai instead and open it once. Then run local-ai setup again.")
+
+
+def setup_choices(pc, models, lms, active):
+    """Models to offer: the ones already here, then downloads that fit. Best first."""
+    free, sizes = free_memory(), {(m["app"], m["id"]): m["size"] for m in models}
+    room = free + sum(sizes.get((x["app"], x["id"]), 0) for x in active) if free else None     # those will be stopped
+    here = [dict(m, part=None, about="already on this computer") for m in models]
+    known = {re.sub(r"[^a-z0-9]", "", re.sub(r"(-ud)?-i?q\d.*$", "", m["id"].lower().split("/")[-1])) for m in models}
+    more = []
+    for item in CATALOG:
+        name, size = item["part"][0][:-5], item["part"][2]
+        if re.sub(r"[^a-z0-9]", "", re.sub(r"(-ud)?-i?q\d.*$", "", name.lower())) in known:
+            continue
+        m = dict(make_model("file", name, size=size), part=item["part"], about=item["about"])
+        m["fits"] = not pc["limit"] or size * 1.05 + GB <= pc["limit"]      # 1 GB for the conversation
+        more.append(m)
+    rated = []
+    for m in here + more:
+        points = score(m, "code", pc)
+        if points is not None:
+            if m["part"] and m["work"] > 4 * GB and not on_card(m, pc):
+                points -= 2         # it would run, but too slowly to enjoy
+            running_now = any((m["app"], m["id"]) == (x["app"], x["id"]) for x in active)
+            m["room"] = running_now or not room or bool(pc["card_limit"]) or m["size"] + GB <= room
+            rated.append(((m["room"], m["part"] is None and m["tools"], points), m))
+    return [m for _, m in sorted(rated, key=lambda x: x[0], reverse=True)]
+
+
+def do_setup_all(pc, models, lms, words):
+    """Everything in one go. Asks all its questions first, then does the work without stopping."""
+    if not interactive() and "--yes" not in OPTS:
+        raise Problem("this needs your OK first.", "Run it in a Terminal window, or add --yes to accept the recommended choices.")
+    if find_lms() and not lms:
+        raise Problem("LM Studio is installed but isn't answering.", "Open the LM Studio app, then run local-ai setup again.")
+    apps, active = installed_apps(lms), running(lms)
+    if "--runner" in OPTS and OPTS["--runner"] not in apps:
+        raise Problem("--runner must be an app on this computer: " + (", ".join(apps) or "there are none yet"))
+    if any(x["busy"] for x in active):
+        raise Problem("a model is still answering.", "Wait for it to finish, then try again.")
+    choices = setup_choices(pc, models, lms, active)
+    if not choices:
+        raise Problem("I don't know a model that's small enough for this computer.",
+                      "local-ai setup needs about 6 GB of memory in total.")
+
+    heading("Choose a model")
+    for i, m in enumerate(choices, 1):
+        print("  %d. %-32s %5.1f GB  %s%s" % (i, m["id"][:32], m["size"] / GB, m["about"], "" if m["room"] else ". Close other apps first"))
+    answer = ask("Type a number (Enter for number 1, recommended; q to cancel): ")
+    if answer.lower() == "q":
+        return cancelled()
+    if answer and (not answer.isdigit() or not 1 <= int(answer) <= len(choices)):
+        raise Problem("that isn't one of the numbers in the list.", "Run the command again and choose a number shown.")
+    m = choices[int(answer or 1) - 1]
+    if not m["room"]:
+        raise Problem("%s needs about %.0f GB of free memory, and there isn't that much right now." % (m["id"], (m["size"] + GB) / GB),
+                      "Close other apps, then run local-ai setup again.", "Or choose a smaller model.")
+
+    found, version = opencode_version() if find_opencode() else (False, "")
+    old = bool(version) and int(version.split(".")[0]) < 2
+    opencode = found and not old and yes("Connect it to OpenCode?")
+    editors, chosen = [], []
+    if interactive():
+        with waiting("Looking for your code editors"):
+            editors = find_editors()
+    if editors:
+        heading("Use it in a code editor too?")
+        show_editors(editors)
+        chosen = choose_editors(editors, "", "Type a number, several like 1,3, or all (Enter to skip): ")
+
+    # One summary, one yes.
+    app = m["app"] if not m["part"] else OPTS.get("--runner") or (apps[0] if apps else "llamacpp")
+    llama = llama_downloads(pc) if not apps else []
+    if not apps and not llama:
+        install_llama(pc)       # explains what to do instead
+    path = os.path.join(MODEL_DIR, m["part"][0]) if m["part"] else ""
+    have = next((os.path.getsize(p) for p in (path, path + ".part") if path and os.path.isfile(p)), 0)
+    size = (max(m["size"] - have, 0) if m["part"] else 0) + (llama[0][2][2] if llama else 0)
+    need_disk(INSTALL_DIR, size)
+    heading("This will happen")
+    if llama:
+        print("  %s Download llama.cpp, the free program that runs models (%.0f MB)" % (mark("ok"), llama[0][2][2] / 1e6))
+    if m["part"]:
+        print("  %s Download %s (%.1f GB%s)" % (mark("ok"), m["id"], m["size"] / GB, ", %.1f GB of it is already here" % (have / GB) if have else ""))
+        print("    from huggingface.co. It's free, with the Apache 2.0 licence")
+    print("  %s Start %s in %s and test it" % (mark("ok"), m["id"], MANAGED.get(app, "its own app")))
+    others = [x["id"] for x in active if (x["app"], x["id"]) != (app, m["id"])]
+    if others:
+        print("  %s Stop %s, which is running now" % (mark("ok"), ", ".join(others)))
+    if opencode:
+        print("  %s Connect it to OpenCode, with a backup of your settings first" % mark("ok"))
+    if chosen:
+        print("  %s Connect %s, with the free %s add-on" % (mark("ok"), names_of(chosen), ADD_ON_NAME))
+    if not yes("\nGo ahead?"):
+        return cancelled()
+
+    if size:
+        heading("Downloading")
+    if llama:
+        install_llama(pc)
+    if m["part"]:
+        part = m["part"]
+        PART_NAMES[part[0]] = m["id"]
+        if not os.path.isfile(path) or os.path.getsize(path) != part[2]:
+            download(part, path)
+        print("  %s %s is downloaded" % (mark("ok"), m["id"]))
+        m = dict(install_file(inspect_file(path), app, lms, pc), fits=True)
+        if app != "llamacpp" and os.path.isfile(path):      # that app has its own copy now
+            os.remove(path)
+            with contextlib.suppress(OSError):
+                os.rmdir(MODEL_DIR)
+        models = [x for x in models if (x["app"], x["id"]) != (m["app"], m["id"])] + [m]
+    heading("Starting and testing")
+    m = start_model(m, models, lms, pc)
+    models = [x for x in models if (x["app"], x["id"]) != (m["app"], m["id"])] + [m]
+    answered = test_model(m)[0]
+    if opencode:
+        connect_opencode(m, models, lms, pc)
+    sync_apps(m, models, lms, pc)
+    trouble = None
+    if chosen:
+        try:
+            do_ide(pc, models, lms, "", chosen)
+        except Problem as problem:
+            trouble = problem
+    if not answered:
+        note("The model started but didn't answer the test question. Try: local-ai test")
+    done("Everything is set up. %s is running" % m["id"] if answered and not trouble else "Set up, except for what's marked above")
+    rows = [("local-ai run", "Chat with it here in the Terminal")]
+    if opencode:
+        rows.append('In OpenCode, choose the model named "%s". Restart OpenCode if you don\'t see it.' % opencode_name(m))
+    elif old:
+        rows.append("Your OpenCode is version %s. Update it, then type: local-ai setup open-code" % version)
+    elif not found:
+        rows.append("To write code with it, install OpenCode from https://opencode.ai, then type: local-ai setup open-code")
+    steps("Next steps", rows + [("local-ai stop", "Stop it when you finish"), ("local-ai", "Start it again another day")])
+    if trouble:
+        raise trouble
+
 def do_setup(pc, models, lms, words):
     show_models(models, running_pairs(lms))
     big = "--include-big" in OPTS
@@ -3899,10 +4155,7 @@ def do_setup(pc, models, lms, words):
               or next((m for m in models if [m["app"], m["id"]] == last and score(m, "code", pc) is not None), None)
               or best_for(models, "code", pc))
 
-    def edit(settings):
-        add_models(settings, models, lms, pc, big)
-        add_safety(settings, chosen)
-    change_opencode(edit)
+    connect_opencode(chosen, models, lms, pc)
     skipped = [m["id"] for m in models if not m["fits"]]
     if skipped and not big:
         print("  Too big, so turned off in OpenCode: %s" % ", ".join(skipped))
@@ -4117,8 +4370,9 @@ def ide_model(models, lms, pc):
     return m, not context or context >= MIN_CONTEXT
 
 
-def do_ide(pc, models, lms, words):
-    """Connect a local model to the code editors on this computer."""
+def do_ide(pc, models, lms, words, chosen=None):
+    """Connect a local model to the code editors on this computer. With chosen, everything was agreed already."""
+    agreed = bool(chosen)
     typed = words.split()
     if typed and typed[0].lower() in ("remove", "disconnect"):
         return ide_remove(" ".join(typed[1:]))
@@ -4129,15 +4383,15 @@ def do_ide(pc, models, lms, words):
     if not editors:
         raise Problem("I couldn't find a code editor that I can connect.", *(
             [text for _, text in others] or ["It works with " + ", ".join(e[1] for e in EDITORS) + "."]))
-    if not words and not interactive():
+    if not words and not agreed and not interactive():
         raise Problem("please say which editor to connect.", *[("local-ai ide " + e["key"], "Connect " + e["name"]) for e in editors])
-    if not words:
+    if not words and not agreed:
         heading("Code editors on this computer")
         show_editors(editors)
         for name, text in others:
             print("   -  %-18s %s" % (name, paint("by hand: " + text, "grey")))
         print()
-    chosen = choose_editors(editors, words, "Which one? Type a number, several like 1,3, or all (Enter to cancel): ")
+    chosen = chosen or choose_editors(editors, words, "Which one? Type a number, several like 1,3, or all (Enter to cancel): ")
     if not chosen:
         return cancelled()
     m, ready = ide_model(models, lms, pc)
@@ -4155,7 +4409,7 @@ def do_ide(pc, models, lms, words):
     print("  Your editor's own settings, add-ons and AI are kept. But Continue uses the keys Ctrl+L and Ctrl+I,")
     print("  so in some editors those will open Continue instead of the editor's own AI.")
     print("  Good to know: Continue's makers no longer update it. It works today, but may stop working one day.")
-    if not yes("\nGo ahead?"):
+    if not agreed and not yes("\nGo ahead?"):
         return cancelled()
 
     print()
@@ -4260,9 +4514,8 @@ def current_model(models, lms):
     return next((m for m in mine if [m["app"], m["id"]] == last), mine[0])
 
 
-def do_test(pc, models, lms, words):
-    m = current_model(models, lms)
-    heading("Testing " + m["id"])
+def test_model(m):
+    """Ask the running model two things. Returns (it answered, it can use tools)."""
 
     def chat(text, **more):
         begin, what = time.time(), "Checking its tools" if more else "Asking it a question"
@@ -4285,7 +4538,14 @@ def do_test(pc, models, lms, words):
     message = chat("Use the tool to list the files in the folder src.", tools=[tool])[0]
     works = any((c.get("function") or {}).get("name") == "list_files" for c in message.get("tool_calls") or [])
     line("ok" if works else "warn", "Tools", "working" if works else "it didn't use the tool, so OpenCode may struggle with it")
-    if answer and works:
+    return bool(answer), works
+
+
+def do_test(pc, models, lms, words):
+    m = current_model(models, lms)
+    heading("Testing " + m["id"])
+    answered, works = test_model(m)
+    if answered and works:
         done("The model works")
         steps("Next steps", [("local-ai open-code test", "Try it through OpenCode (slow)") if in_opencode(m) else TIP_SETUP])
     else:
@@ -4311,7 +4571,7 @@ def fix_rows():
 def suggestions(models, active, pc=None):
     """The most useful thing to do next, based on how things are now."""
     if not models:
-        return [TIP_INSTALL]
+        return [TIP_ALL, TIP_INSTALL]
     if not active:
         return [TIP_START]
     here = [m for m in models if (m["app"], m["id"]) in [(x["app"], x["id"]) for x in active]]
@@ -4339,7 +4599,7 @@ def check_apps(models, lms):
         else:
             line("ok" if on else "off", MANAGED[app], "on, only reachable from this computer" if on else "installed, not running")
     if not apps and not find_lms():
-        line("fail", "Any app", "no app to run models", "install LM Studio from https://lmstudio.ai")
+        line("fail", "Any app", "no app to run models", "local-ai setup")
     for port in sorted({m["port"] for m in models if m["app"] not in MANAGED}):
         line("ok", "Port %d" % port, "another model app is running")
 
@@ -4347,7 +4607,7 @@ def check_apps(models, lms):
 def check_models(models, lms, active):
     heading("Models")
     if not models:
-        line("fail", "Installed", "none found", "local-ai llm-setup")
+        line("fail", "Installed", "none found", "local-ai setup")
     else:
         big = sum(not m["fits"] for m in models)
         line("ok", "Installed", "%d%s" % (len(models), " (%d too big for this computer)" % big if big else ""))
@@ -4583,9 +4843,11 @@ def show_commands():
 def do_guide():
     print(paint("LOCAL AI GUIDE", "bold") + "  (version %s)" % VERSION)
     print("\nlocal-ai sets up AI models on your own computer and connects them to OpenCode.")
-    steps("First time", [("1. local-ai llm-setup", "Install a model file you downloaded"),
-                         ("2. local-ai setup open-code", "Connect it to OpenCode"),
-                         ("3. local-ai health", "Check that everything works")])
+    steps("First time", [("local-ai setup", "Gets a model that suits this computer and connects everything")])
+    steps("Or step by step, with a model file you downloaded", [
+        ("1. local-ai llm-setup", "Install the file"),
+        ("2. local-ai setup open-code", "Connect it to OpenCode"),
+        ("3. local-ai health", "Check that everything works")])
     print("\n  After that, just type local-ai. It starts your last model and shows a menu.")
     show_commands()
     steps("I want to...", [
@@ -4709,16 +4971,13 @@ def welcome(pc, ports):
     if models:
         show_models(models, running_pairs(lms))
     if not interactive():
-        steps("Next steps", [TIP_SETUP if models else TIP_INSTALL, TIP_GUIDE])
+        steps("Next steps", [TIP_SETUP if models else TIP_ALL, TIP_GUIDE])
         return
     if not models:
-        if not installed_apps(lms):
-            steps("Next steps", ["1. Install an app that runs models. LM Studio is the easiest: https://lmstudio.ai",
-                                 "2. Open it once.", "3. Type: local-ai llm-setup"])
-            return
-        if yes("\nNo models yet. Set up a model file you downloaded?"):
-            do_llm_setup(pc, models, lms, "")
-            models, lms = find_models(pc, ports, quiet=True)
+        if yes("\nNo models yet. Set everything up now? You'll see the sizes before anything is downloaded."):
+            return do_setup_all(pc, models, lms, "")
+        steps("Next steps", [TIP_ALL, TIP_INSTALL, TIP_GUIDE])
+        return
     if models and find_opencode() and yes("\nConnect your models to OpenCode and start one?"):
         do_setup(pc, models, lms, "")
     steps("From now on", [("local-ai", "Start your model and show the menu"), TIP_GUIDE])
@@ -4757,13 +5016,13 @@ def power_up(pc, ports):
 
 
 ACTIONS = {"start": do_start, "stop": do_stop, "clear-memory": do_clear_memory, "delete": do_delete, "llm-setup": do_llm_setup,
-           "setup": do_setup, "ide": do_ide, "tune": do_tune, "enable-background": do_enable_background,
+           "setup": do_setup, "setup-all": do_setup_all, "ide": do_ide, "tune": do_tune, "enable-background": do_enable_background,
            "disable-background": do_disable_background, "health": do_health, "status": do_status, "test": do_test,
            "open-code-status": do_open_code_status, "open-code-test": do_open_code_test, "list": do_list,
            "recommend": do_recommend, "run": do_run, "image": do_image,
            "setup-images": do_setup_images, "setup-online": do_setup_online, "online-stop": do_online_stop}
 TAKES_WORDS = ("ide", "delete", "run", "image", "start", "stop", "llm-setup", "recommend")
-WITHOUT_MODELS = ("ide", "delete", "run", "image", "setup-images", "setup-online", "online-stop", "stop", "clear-memory", "llm-setup", "disable-background", "health", "status", "open-code-status")
+WITHOUT_MODELS = ("setup-all", "ide", "delete", "run", "image", "setup-images", "setup-online", "online-stop", "stop", "clear-memory", "llm-setup", "disable-background", "health", "status", "open-code-status")
 
 
 def find_command(words):
@@ -4814,7 +5073,7 @@ def execute(command, rest, pc=None, ports=None):
         if not command:
             return cancelled()
         return execute(command, rest, pc, ports)
-    pc = pc or look_at_computer(quiet=command not in ("list", "recommend"))
+    pc = pc or look_at_computer(quiet=command not in ("list", "recommend", "setup-all"))
     if command == "autostart":
         return autostart(pc, ports)
     if command in ("list", "setup"):
@@ -4822,8 +5081,7 @@ def execute(command, rest, pc=None, ports=None):
     else:
         models, lms = find_models(pc, ports, quiet=True)
     if not models and command not in WITHOUT_MODELS:
-        raise Problem("no models found.", "Download a .gguf model file, for example from https://huggingface.co/models",
-                      TIP_INSTALL)
+        raise Problem("no models found.", TIP_ALL, TIP_INSTALL)
     ACTIONS[command](pc, models, lms, rest)
 
 

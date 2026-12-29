@@ -6,6 +6,22 @@ For Linux, macOS and Windows. You don't need to be technical.
 
 **Already set up?** See `How-To-Use-Your-Local-Model.md`.
 
+## The quick way
+
+1. [Download local-ai](https://github.com/TayabGhafor/local-ai/archive/refs/heads/main.zip) and unzip it. You need Python 3.8 or newer.
+2. Open a Terminal in that folder and run `python3 setup-local-ai.py` (on Windows: `py setup-local-ai.py`). Type `yes` to accept.
+3. Run:
+
+```bash
+local-ai setup
+```
+
+It suggests a free model that suits your computer, asks before it downloads, and connects OpenCode and the code editors you choose. If it stops halfway, run it again: it carries on where it stopped.
+
+**That's all you need.** The steps below are for using a model file you choose yourself.
+
+## Step by step
+
 | Step | What you do |
 |---|---|
 | 1 | Check what your computer can run |
