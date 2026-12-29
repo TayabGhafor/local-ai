@@ -23,11 +23,17 @@
 {"@context":"https://schema.org","@type":"SoftwareApplication","name":"local-ai","url":"https://tayabghafor.github.io/local-ai/","description":"A command that sets up AI models on your own computer and connects them to OpenCode and code editors.","applicationCategory":"DeveloperApplication","operatingSystem":"Linux, Windows, macOS","softwareRequirements":"Python 3.8 or newer","license":"https://github.com/TayabGhafor/local-ai/blob/main/LICENSE","softwareVersion":"1.7.0","downloadUrl":"https://github.com/TayabGhafor/local-ai","image":"https://tayabghafor.github.io/local-ai/og.png","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}
 </script>
 <link rel="preload" href="fonts/geist-mono.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="style.css">
-<script src="app.js" defer></script>
+<link rel="stylesheet" href="style.css?v=2">
+<script src="app.js?v=2" defer></script>
 </head>
 <body>
-<header class="bar"><nav aria-label="Main"><a class="name" href="#top"><svg viewBox="0 0 26 26" aria-hidden="true"><path d="M8 0v26M13 0v26M18 0v26M0 8h26M0 13h26M0 18h26" stroke="#f5c78e" stroke-width="2"/><rect x="4" y="4" width="18" height="18" rx="3" fill="#0a0f2c"/><path d="m9 9 4 4-4 4M14 17h4" fill="none" stroke="#fff" stroke-width="2"/></svg>local-ai</a><a class="opt" href="#how">How it works</a><a class="opt" href="#finder">Find a model</a><a class="opt" href="#commands">Commands</a><a class="opt" href="#questions">Questions</a><a href="https://github.com/TayabGhafor/local-ai">GitHub</a></nav></header>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="i-how" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><rect x="7" y="7" width="10" height="10" rx="1.5"/><path d="M10 7V3m4 4V3m-4 18v-4m4 4v-4M7 10H3m4 4H3m18-4h-4m4 4h-4"/></symbol><symbol id="i-find" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5M10.5 8v5M8 10.5h5"/></symbol><symbol id="i-uses" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><path d="M4 5h16v11h-8l-5 4v-4H4zM8 9h8M8 12h5"/></symbol><symbol id="i-cmd" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3M13 15h4"/></symbol><symbol id="i-ask" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.6 2.2c-.8.4-1.1.9-1.1 1.8M12 16.6v.1"/></symbol><symbol id="i-get" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><path d="M12 3v12m-5-5 5 5 5-5M4 20h16"/></symbol><symbol id="i-menu" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><path d="M4 7h16M4 12h16M4 17h16"/></symbol><symbol id="i-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><path d="m6 6 12 12M18 6 6 18"/></symbol><symbol id="i-code" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><path d="m8 7-5 5 5 5M16 7l5 5-5 5M14 4l-4 16"/></symbol><symbol id="i-edit" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16M12.5 9h5M12.5 13h3"/></symbol><symbol id="i-pic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="9.5" r="1.7"/><path d="m4 18 5.500-5 3.500 3 3-2.500 4.500 4"/></symbol><symbol id="i-copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V4H4v12h4"/></symbol><symbol id="i-done" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><path d="m5 12.500 4.500 4.500L19 7.500"/></symbol><symbol id="i-book" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><path d="M4 5c3-1 6-.5 8 1.500C14 4.500 17 4 20 5v14c-3-1-6-.5-8 1.500C10 18.500 7 18 4 19zM12 6.500v14"/></symbol><symbol id="i-bug" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><path d="M12 4 2.500 20h19zM12 10v4.500M12 17.300v.1"/></symbol><symbol id="i-law" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><path d="M6 3h9l4 4v14H6zM14 3v5h5M9 13h7M9 17h5"/></symbol><symbol id="i-back" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><path d="M12 5v14m-6-6 6 6 6-6"/></symbol><symbol id="i-play" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4v16l13-8z"/></symbol><symbol id="i-github" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.450 7.590c-.4.08-.55-.17-.55-.38 0-.27.01-1.130.01-2.200 0-.75-.25-1.230-.54-1.480 1.780-.2 3.650-.88 3.650-3.950 0-.88-.31-1.590-.82-2.150.08-.2.36-1.020-.08-2.120 0 0-.67-.22-2.200.82-.64-.18-1.320-.27-2-.27-.68 0-1.360.09-2 .27-1.530-1.030-2.200-.82-2.200-.82-.44 1.100-.16 1.920-.08 2.120-.51.56-.82 1.280-.82 2.150 0 3.060 1.860 3.750 3.640 3.950-.23.2-.44.55-.51 1.070-.46.21-1.610.55-2.330-.66-.15-.24-.6-.83-1.230-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.130.16.45.68 1.310 2.690.94 0 .67.01 1.300.01 1.490 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.420 3.580-8 8-8Z"/></symbol></svg>
+<header class="bar"><div class="row"><a class="name" href="#top"><svg viewBox="0 0 26 26" aria-hidden="true"><path d="M8 0v26M13 0v26M18 0v26M0 8h26M0 13h26M0 18h26" stroke="#f5c78e" stroke-width="2"/><rect x="4" y="4" width="18" height="18" rx="3" fill="#0a0f2c"/><path d="m9 9 4 4-4 4M14 17h4" fill="none" stroke="#fff" stroke-width="2"/></svg>local-ai</a>
+<nav class="menu" id="menu" popover aria-label="Main"><i class="mark" aria-hidden="true"></i><a href="#how"><svg class="i" aria-hidden="true"><use href="#i-how"/></svg>How it works</a><a href="#finder"><svg class="i" aria-hidden="true"><use href="#i-find"/></svg>Find a model</a><a href="#uses"><svg class="i" aria-hidden="true"><use href="#i-uses"/></svg>Uses</a><a href="#commands"><svg class="i" aria-hidden="true"><use href="#i-cmd"/></svg>Commands</a><a href="#questions"><svg class="i" aria-hidden="true"><use href="#i-ask"/></svg>Questions</a><a class="only" href="#install"><svg class="i" aria-hidden="true"><use href="#i-get"/></svg>Install</a></nav>
+<a class="ib" href="https://github.com/TayabGhafor/local-ai" aria-label="local-ai on GitHub" title="GitHub"><svg class="i" aria-hidden="true"><use href="#i-github"/></svg></a>
+<a class="btn get" href="#install"><svg class="i" aria-hidden="true"><use href="#i-get"/></svg>Install</a>
+<button class="ib burger" popovertarget="menu" aria-label="Menu"><svg class="i" aria-hidden="true"><use href="#i-menu"/></svg><svg class="i" aria-hidden="true"><use href="#i-close"/></svg></button>
+</div></header>
 <main id="top">
 
 <section class="hero band">
@@ -36,13 +42,13 @@
 <div>
 <h1>Run AI models on your own computer, in OpenCode and VS Code</h1>
 <p class="lead"><strong>local-ai</strong> is a free, open-source command. It downloads an AI model that suits your computer, starts it, and connects it to your coding tools.</p>
-<div class="btns"><a class="btn" href="#install">Install local-ai</a><a class="btn line" href="https://github.com/TayabGhafor/local-ai">See the code</a></div>
+<div class="btns"><a class="btn" href="#install"><svg class="i" aria-hidden="true"><use href="#i-get"/></svg>Install local-ai</a><a class="btn line" href="https://github.com/TayabGhafor/local-ai"><svg class="i" aria-hidden="true"><use href="#i-github"/></svg>See the code</a></div>
 <ul class="facts"><li>No account</li><li>No API key</li><li>Linux, Windows and macOS</li></ul>
 </div>
 <div>
 <div class="chip ready" id="chip">
 <div class="pins t" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div><div class="pins b" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div><div class="pins l" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div><div class="pins r" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
-<div class="head"><span class="led"></span><span id="state">Demo. Nothing gets installed</span></div>
+<div class="head"><span class="led"></span><span id="state">Demo. Nothing gets installed</span><button id="back" hidden><svg class="i" aria-hidden="true"><use href="#i-back"/></svg>Back to the list</button></div>
 <pre id="out" role="log" aria-label="Demo terminal"><b>$</b> local-ai setup
 
 Choose a model
@@ -56,7 +62,7 @@ Choose a model
 <i>✓</i> OpenCode connected
 
 <i>✓</i> Everything is set up</pre>
-<form id="ask"><label for="cmd">local-ai</label><input id="cmd" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="type help, or pick below"><button>Run</button></form>
+<form id="ask"><label for="cmd">local-ai</label><input id="cmd" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="try help"><button>Run</button></form>
 </div>
 <div class="keys" id="keys"><button data-run="setup">setup</button><button data-run="start">start</button><button data-run="run">run</button><button data-run="image">image</button><button data-run="ide">ide</button><button data-run="health">health</button></div>
 </div>
@@ -111,10 +117,10 @@ Choose a model
 <h2 class="up">What you can do with a local model</h2>
 <div class="cols">
 <div class="tabs" id="tabs">
-<button aria-pressed="true"><strong>Write code in OpenCode</strong><span>Your models show up with recommended settings. If you have no permission settings yet, OpenCode asks before it runs commands, changes files or goes online.</span></button>
-<button aria-pressed="false"><strong>Chat in VS Code, Cursor and Antigravity</strong><span><code>local-ai ide</code> adds the free Continue add-on to your editor. You see each change before you accept it.</span></button>
-<button aria-pressed="false"><strong>Chat in the terminal</strong><span><code>local-ai run</code> opens a chat, with nothing else to set up.</span></button>
-<button aria-pressed="false"><strong>Make pictures</strong><span><code>local-ai image</code> took about 11 minutes for a small picture on a laptop without a graphics card. The picture model is for non-commercial research and evaluation only.</span></button>
+<button aria-pressed="true"><svg class="i" aria-hidden="true"><use href="#i-code"/></svg><strong>Write code in OpenCode</strong><span>Your models show up with recommended settings. If you have no permission settings yet, OpenCode asks before it runs commands, changes files or goes online.</span></button>
+<button aria-pressed="false"><svg class="i" aria-hidden="true"><use href="#i-edit"/></svg><strong>Chat in VS Code, Cursor and Antigravity</strong><span><code>local-ai ide</code> adds the free Continue add-on to your editor. You see each change before you accept it.</span></button>
+<button aria-pressed="false"><svg class="i" aria-hidden="true"><use href="#i-cmd"/></svg><strong>Chat in the terminal</strong><span><code>local-ai run</code> opens a chat, with nothing else to set up.</span></button>
+<button aria-pressed="false"><svg class="i" aria-hidden="true"><use href="#i-pic"/></svg><strong>Make pictures</strong><span><code>local-ai image</code> took about 11 minutes for a small picture on a laptop without a graphics card. The picture model is for non-commercial research and evaluation only.</span></button>
 </div>
 <div class="stage" id="stage" aria-hidden="true">
 <pre class="on"><b>you</b>    Why does the login test fail?
@@ -127,7 +133,9 @@ Choose a model
 npm test
 
 <kbd>Allow</kbd><kbd>Reject</kbd></pre>
-<pre><u>login.js</u>
+<pre><b>you</b>    Fix the failing login test
+
+<u>login.js</u>
 
   function login(user) {
 <del>-   if (!user) return 403</del><ins>+   if (!user) return 401</ins>    return session(user)
@@ -136,7 +144,9 @@ npm test
 <kbd>Accept</kbd><kbd>Reject</kbd></pre>
 <pre id="chat"><b>you</b>    What is a token?
 
-<b>model</b>  <span>A small piece of text, often a word or part of one. I read and write one token at a time, which is why my answer appears bit by bit.</span></pre>
+<b>model</b>  <span>A small piece of text, often a word or part of one. I read and write one token at a time, which is why my answer appears bit by bit.</span>
+
+<u>Type /exit to stop</u></pre>
 <div class="art"><canvas id="art" width="96" height="72"></canvas><div><span id="artstep">"a red bicycle by a lake"</span><button id="again" tabindex="-1">Draw again</button></div></div>
 </div>
 </div></div>
@@ -147,19 +157,19 @@ npm test
 <h2 class="up">The commands you'll use most</h2>
 <p class="lead">Pick one to see it run in the demo.</p>
 <ul class="cmds" id="cmds">
-<li><button data-run="setup"><code>local-ai setup</code><span>Sets up a model, OpenCode and your editors in one go</span><em>Run ↗</em></button></li>
-<li><button data-run="start"><code>local-ai start</code><span>Starts a model, or lets you choose from a list</span><em>Run ↗</em></button></li>
-<li><button data-run="stop"><code>local-ai stop</code><span>Stops a model</span><em>Run ↗</em></button></li>
-<li><button data-run="health"><code>local-ai health</code><span>Checks everything and says how to fix problems</span><em>Run ↗</em></button></li>
-<li><button data-run="clear-memory"><code>local-ai clear-memory</code><span>Stops all models and shows how much memory you got back</span><em>Run ↗</em></button></li>
-<li><button data-run="update"><code>local-ai update</code><span>Gets the newest version and keeps your models and settings</span><em>Run ↗</em></button></li>
+<li><button data-run="setup"><code>local-ai setup</code><span>Sets up a model, OpenCode and your editors in one go</span><em><svg class="i" aria-hidden="true"><use href="#i-play"/></svg>Run</em></button></li>
+<li><button data-run="start"><code>local-ai start</code><span>Starts a model, or lets you choose from a list</span><em><svg class="i" aria-hidden="true"><use href="#i-play"/></svg>Run</em></button></li>
+<li><button data-run="stop"><code>local-ai stop</code><span>Stops a model</span><em><svg class="i" aria-hidden="true"><use href="#i-play"/></svg>Run</em></button></li>
+<li><button data-run="health"><code>local-ai health</code><span>Checks everything and says how to fix problems</span><em><svg class="i" aria-hidden="true"><use href="#i-play"/></svg>Run</em></button></li>
+<li><button data-run="clear-memory"><code>local-ai clear-memory</code><span>Stops all models and shows how much memory you got back</span><em><svg class="i" aria-hidden="true"><use href="#i-play"/></svg>Run</em></button></li>
+<li><button data-run="update"><code>local-ai update</code><span>Gets the newest version and keeps your models and settings</span><em><svg class="i" aria-hidden="true"><use href="#i-play"/></svg>Run</em></button></li>
 </ul>
 <p><a href="https://github.com/TayabGhafor/local-ai#commands">See every command</a></p>
 <h2 class="up" id="tested" style="margin-top:clamp(64px,8vw,110px)">Tested on Linux and Windows. Mac testers wanted</h2>
 <div class="tests">
-<div><h3>Linux</h3><p>Used for real with LM Studio, Ollama and llama.cpp.</p></div>
-<div><h3>Windows</h3><p>The main commands, including <code>local-ai setup</code>, were used for real with llama.cpp. LM Studio, Ollama, pictures and editors were only simulated.</p></div>
-<div class="wait"><h3>macOS</h3><p>Only simulated so far. <a href="https://github.com/TayabGhafor/local-ai/issues">Tell us how it goes on your Mac</a></p></div>
+<div><h3><svg class="i" aria-hidden="true"><use href="#i-done"/></svg>Linux</h3><p>Used for real with LM Studio, Ollama and llama.cpp.</p></div>
+<div><h3><svg class="i" aria-hidden="true"><use href="#i-done"/></svg>Windows</h3><p>The main commands, including <code>local-ai setup</code>, were used for real with llama.cpp. LM Studio, Ollama, pictures and editors were only simulated.</p></div>
+<div class="wait"><h3><svg class="i" aria-hidden="true"><use href="#i-ask"/></svg>macOS</h3><p>Only simulated so far. <a href="https://github.com/TayabGhafor/local-ai/issues">Tell us how it goes on your Mac</a></p></div>
 </div>
 <p style="margin-top:32px"><code>local-ai setup</code> has been run for real with the smallest model, Qwen3.5 2B. The bigger ones it offers haven't been tried yet.</p></div>
 </section>
@@ -181,16 +191,13 @@ npm test
 <h2 class="up">Install it in two steps</h2>
 <p class="lead">You only need Python 3.8 or newer. <a href="https://opencode.ai">OpenCode</a> version 2 is optional, for writing code with your model.</p>
 <ol>
-<li><h3>1. Install the command</h3><p><a href="https://github.com/TayabGhafor/local-ai/archive/refs/heads/main.zip">Download local-ai</a>, unzip it, open a terminal in that folder and run this:</p><div class="copy"><pre tabindex="0"><u># Linux and macOS</u>
-<code>python3 setup-local-ai.py</code>
-<u># Windows</u>
-py setup-local-ai.py</pre><button>Copy</button></div></li>
-<li><h3>2. Set everything up</h3><p>It shows the sizes and asks before it downloads anything. Models are 1.3 to 22 GB.</p><div class="copy"><pre tabindex="0"><code>local-ai setup</code></pre><button>Copy</button></div></li>
+<li><h3>1. Install the command</h3><p><a href="https://github.com/TayabGhafor/local-ai/archive/refs/heads/main.zip">Download local-ai</a>, unzip it, open a terminal in that folder and run this:</p><div class="copy"><span>Linux and macOS</span><code tabindex="0">python3 setup-local-ai.py</code><button aria-label="Copy the Linux and macOS command"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span></button></div><div class="copy"><span>Windows</span><code tabindex="0">py setup-local-ai.py</code><button aria-label="Copy the Windows command"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span></button></div></li>
+<li><h3>2. Set everything up</h3><p>It shows the sizes and asks before it downloads anything. Models are 1.3 to 22 GB.</p><div class="copy"><code tabindex="0">local-ai setup</code><button aria-label="Copy the command"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span></button></div></li>
 </ol>
 <p>It doesn't need administrator rights. If you already have <a href="https://lmstudio.ai">LM Studio</a>, <a href="https://ollama.com/download">Ollama</a>, <a href="https://github.com/ggml-org/llama.cpp">llama.cpp</a> or your own <code>.gguf</code> model, it can use those.</p>
 </div>
 </section>
 </main>
-<footer><nav aria-label="More"><a href="https://github.com/TayabGhafor/local-ai/blob/main/Local-LLM-Setup-Guide.md">Full setup guide</a><a href="https://github.com/TayabGhafor/local-ai/blob/main/How-To-Use-Your-Local-Model.md">Everyday use guide</a><a href="https://github.com/TayabGhafor/local-ai/issues">Report a problem</a><a href="https://github.com/TayabGhafor/local-ai/blob/main/LICENSE">MIT licence</a></nav></footer>
+<footer><div class="row"><a class="name" href="#top"><svg viewBox="0 0 26 26" aria-hidden="true"><path d="M8 0v26M13 0v26M18 0v26M0 8h26M0 13h26M0 18h26" stroke="#f5c78e" stroke-width="2"/><rect x="4" y="4" width="18" height="18" rx="3" fill="#0a0f2c"/><path d="m9 9 4 4-4 4M14 17h4" fill="none" stroke="#fff" stroke-width="2"/></svg>local-ai</a><nav aria-label="More"><a href="https://github.com/TayabGhafor/local-ai/blob/main/Local-LLM-Setup-Guide.md"><svg class="i" aria-hidden="true"><use href="#i-book"/></svg>Full setup guide</a><a href="https://github.com/TayabGhafor/local-ai/blob/main/How-To-Use-Your-Local-Model.md"><svg class="i" aria-hidden="true"><use href="#i-cmd"/></svg>Everyday use guide</a><a href="https://github.com/TayabGhafor/local-ai/issues"><svg class="i" aria-hidden="true"><use href="#i-bug"/></svg>Report a problem</a><a href="https://github.com/TayabGhafor/local-ai/blob/main/LICENSE"><svg class="i" aria-hidden="true"><use href="#i-law"/></svg>MIT licence</a><a href="https://github.com/TayabGhafor/local-ai"><svg class="i" aria-hidden="true"><use href="#i-github"/></svg>GitHub</a></nav></div></footer>
 </body>
 </html>

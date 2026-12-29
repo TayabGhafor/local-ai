@@ -32,7 +32,7 @@ function route() {
     paths.push({ points, sizes, size: sizes[3], via: gap > 0 || i % 3 === 1, end: gap > 0 });
   });
   const words = $(".facts").getBoundingClientRect(), beside = innerWidth > 860;
-  add(at("l"), [-1, 0], 420, beside ? words.right - box.x + 12 : undefined); add(at("r"), [1, 0], 420); add(at("t"), [0, -1], 520, beside ? undefined : words.bottom - box.y + 10); add(at("b"), [0, 1], 420);
+  add(at("l"), [-1, 0], 420, beside ? words.right - box.x + 20 : undefined); add(at("r"), [1, 0], 420); add(at("t"), [0, -1], 520, beside ? undefined : words.bottom - box.y + 10); add(at("b"), [0, 1], 420);
   glow = paths.map(() => 0);
   flat.clearRect(0, 0, W, H); flat.lineWidth = 3; flat.lineJoin = "round"; flat.strokeStyle = "#2747e2";
   for (const p of paths) { trace(flat, p); flat.stroke(); }
@@ -130,9 +130,12 @@ async function play(typed) {
   chip.className = "chip ready"; state.textContent = "Demo. Nothing gets installed"; fire(22, "#8af5c4");
 }
 $("#ask").addEventListener("submit", e => { e.preventDefault(); play(box.value); box.value = ""; });
+let back = null;
+$("#back").addEventListener("click", () => { back.scrollIntoView({ block: "center", behavior: calm.matches ? "auto" : "smooth" }); back.focus({ preventScroll: true }); $("#back").hidden = true; });
 document.addEventListener("click", e => {
   const b = e.target.closest("[data-run]"); if (!b) return;
-  if (b.closest("#cmds")) chip.scrollIntoView({ block: "center", behavior: calm.matches ? "auto" : "smooth" });
+  const listed = !!b.closest("#cmds"); $("#back").hidden = !listed; back = listed ? b : null;
+  if (listed) chip.scrollIntoView({ block: "center", behavior: calm.matches ? "auto" : "smooth" });
   setTimeout(() => play(b.dataset.run), b.closest("#cmds") && !calm.matches ? 650 : 0);
 });
 if (!calm.matches) setTimeout(() => { if (!turn && visible) play("setup"); }, 1100);
@@ -180,7 +183,6 @@ tabs.forEach((t, i) => t.addEventListener("click", () => {
   shown = i;
   tabs.forEach((x, j) => x.setAttribute("aria-pressed", j === i)); views.forEach((x, j) => x.classList.toggle("on", j === i));
   if (i === 2) tell(); if (i === 3) draw();
-  if (innerWidth < 860) $("#stage").scrollIntoView({ block: "center", behavior: calm.matches ? "auto" : "smooth" });
 }));
 async function tell() { const me = ++talk; chat.textContent = ""; for (const w of answer.match(/\S+\s*/g)) { await wait(65); if (me !== talk) return; chat.textContent += w; } }
 
@@ -209,8 +211,24 @@ $("#again").addEventListener("click", draw);
 
 // ---------- copy buttons ----------
 for (const b of $$(".copy button")) b.addEventListener("click", async () => {
-  const windows = /Win/.test(navigator.platform), text = windows && b.previousElementSibling.textContent.includes("py setup") ? "py setup-local-ai.py" : $("code", b.parentElement).textContent;
-  try { await navigator.clipboard.writeText(text); b.textContent = "Copied"; } catch { b.textContent = "Select it"; }
-  setTimeout(() => { b.textContent = "Copy"; }, 1800);
+  const show = (icon, text) => { $("use", b).setAttribute("href", "#i-" + icon); $("span", b).textContent = text; b.classList.toggle("ok", icon === "done"); };
+  try { await navigator.clipboard.writeText($("code", b.parentElement).textContent); show("done", "Copied"); }
+  catch { getSelection().selectAllChildren($("code", b.parentElement)); show("copy", "Selected"); }
+  setTimeout(() => show("copy", "Copy"), 1800);
 });
+
+// ---------- menu ----------
+const menu = $("#menu"), mark = $(".mark"), links = $$("a", menu);
+function point() {
+  const a = $("[aria-current]", menu);
+  mark.style.opacity = a ? 1 : 0;
+  if (a) { mark.style.width = a.offsetWidth + "px"; mark.style.transform = `translateX(${a.offsetLeft}px)`; }
+}
+for (const part of $$("main > section")) seen(part, on => {
+  if (!on) return;
+  for (const a of links) a.hash === "#" + part.id ? a.setAttribute("aria-current", "true") : a.removeAttribute("aria-current");
+  point();
+}, { rootMargin: "-45% 0px -54% 0px" });
+new ResizeObserver(point).observe(menu);
+menu.addEventListener("click", e => { if (e.target.closest("a") && menu.matches(":popover-open")) menu.hidePopover(); });
 }
