@@ -546,9 +546,12 @@ class SetupAll(unittest.TestCase):
             program = os.path.join(folder, "llama", "llama-server" + (".exe" if w.system == "Windows" else ""))
             os.makedirs(os.path.dirname(program))
             open(program, "w").close()
+            open(os.path.join(os.path.dirname(program), "llama-server-impl.dll"), "w").close()
 
         def run(cmd, timeout=60):
             if "llama-server" in cmd[0]:
+                if cmd[0].endswith(".dll"):
+                    return False, "", "not a program"
                 kind = "vulkan" if "vulkan" in w.got[-1] else ""
                 if "--list-devices" in cmd:
                     return True, "", "Vulkan0: card" if "vulkan" in works else "none"

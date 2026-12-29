@@ -1386,10 +1386,14 @@ def load(m, lms, pc, context):
                   ("local-ai recommend", "See which model suits this computer"))
 
 
+def llama_in(pattern):
+    name = "llama-server.exe" if SYSTEM == "Windows" else "llama-server"      # not llama-server-impl.dll
+    return glob.glob(os.path.join(pattern, "**", name), recursive=True)
+
+
 def llama_program():
     """llama.cpp's server: the person's own one, or the newest that local-ai setup downloaded."""
-    name = "llama-server.exe" if SYSTEM == "Windows" else "llama-server"
-    found = glob.glob(os.path.join(glob.escape(LLAMA_DIR), "b*", "**", name), recursive=True)
+    found = llama_in(os.path.join(glob.escape(LLAMA_DIR), "b*"))
     return shutil.which("llama-server") or max(found, key=os.path.getmtime, default=None)
 
 
@@ -3995,7 +3999,7 @@ def install_llama(pc):
         try:
             unpack(archive, trial)
             os.remove(archive)
-            program = glob.glob(os.path.join(glob.escape(trial), "**", "llama-server*"), recursive=True)
+            program = llama_in(glob.escape(trial))
             works, _, details = run([program[0], "--version"], 60) if program else (False, "", "the program is missing")
             if works and card:      # does it really see the graphics card?
                 works = "vulkan" in run([program[0], "--list-devices"], 60)[2].lower()
